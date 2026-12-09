@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+assets/music/*
+assets/sfx/*
+!assets/music/README.txt
+!assets/sfx/README.txt
+client_secret*.json
+yt_token.json

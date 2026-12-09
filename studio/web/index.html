@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reels Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:wght@600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<aside class="rail">
+  <h1 class="brand">Reels<br>Studio</h1>
+  <form id="newSeries" class="new">
+    <label>New series topic<input name="topic" placeholder="Machine Learning" required></label>
+    <div class="row">
+      <label>Days<input name="days" type="number" min="0" max="60" value="0" title="0 = agent khud decide kare (20-30)"></label>
+      <label>Level<select name="level"><option>beginner</option><option>intermediate</option></select></label>
+    </div>
+    <label>Notes<input name="notes" placeholder="optional: focus, tools..."></label>
+    <button class="primary" type="submit">Plan series</button>
+  </form>
+  <nav id="seriesList"></nav>
+  <button class="ghost" id="openSettings">Settings</button>
+</aside>
+
+<main>
+  <section id="empty" class="empty">
+    <h2>Topic do, series ban jaye gi</h2>
+    <p>Left side pe topic likho (jaise “Machine Learning”). Planner agent usay 20–30 din me baant dega, har din ka topic aur mode (sirf explain ya laptop demo) bata dega.</p>
+  </section>
+
+  <section id="seriesView" hidden>
+    <header class="series-head">
+      <h2 id="seriesTitle"></h2>
+      <button class="ghost danger" id="deleteSeries">Delete series</button>
+    </header>
+    <div class="split">
+      <ol id="dayList" class="days"></ol>
+      <div id="dayPane" class="pane"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="settingsDlg">
+  <form method="dialog" id="settingsForm">
+    <h2>Settings</h2>
+    <div id="health" class="health"></div>
+    <div id="settingsFields"></div>
+    <div class="dlg-actions">
+      <button type="button" id="llmTest" class="ghost">Test AI keys</button>
+      <button type="button" id="ytConnect" class="ghost">Connect YouTube</button>
+      <button type="button" id="igCheck" class="ghost">Check Instagram</button>
+      <span class="spacer"></span>
+      <button value="cancel" class="ghost">Close</button>
+      <button type="button" id="saveSettings" class="primary">Save settings</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="prompter" class="prompter" hidden>
+  <div class="prompter-bar">
+    <button id="pPlay" class="primary">Start</button>
+    <label>Speed <input id="pSpeed" type="range" min="1" max="10" value="3"></label>
+    <label>Size <input id="pSize" type="range" min="32" max="90" value="56"></label>
+    <button id="pClose" class="ghost">Close</button>
+  </div>
+  <div id="pText" class="prompter-text"></div>
+</div>
+
+<div id="activity" class="activity" role="status" aria-live="polite" hidden></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/web/app.js"></script>
+</body>
+</html>
