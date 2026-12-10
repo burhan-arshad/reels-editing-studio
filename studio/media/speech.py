@@ -43,6 +43,54 @@ def transcribe(wav: Path, hint: str = ""):
     return out
 
 
+def silence_intervals(wav: Path, duration: float, max_pause: float):
+    """Audio ki loudness se pauses dhoondo (Whisper miss kare tab bhi koi bolna nahi katega).
+    Threshold har video ke apne noise floor se banta hai (shor wali recording me bhi kaam kare)."""
+    import wave
+    import numpy as np
+    with wave.open(str(wav), "rb") as w:
+        sr, n, ch, sw = w.getframerate(), w.getnframes(), w.getnchannels(), w.getsampwidth()
+        raw = w.readframes(n)
+    x = np.frombuffer(raw, dtype=np.int16 if sw == 2 else np.int32).astype(np.float32)
+    if ch > 1:
+        x = x.reshape(-1, ch).mean(1)
+    hop = int(sr * 0.03)
+    frames = len(x) // hop
+    if frames < 10:
+        return [(0.0, duration)]
+    rms = np.sqrt((x[:frames * hop].reshape(frames, hop) ** 2).mean(1) + 1e-9)
+    db = 20 * np.log10(rms / 32768 + 1e-9)
+    floor, loud = np.percentile(db, 10), np.percentile(db, 90)
+    thr = max(floor + 0.35 * (loud - floor), loud - 30)       # floor aur speech ke beech
+    speech = db > thr
+    min_sil = int(max_pause / 0.03)
+    pad = 0.12
+    keep, i = [], 0
+    start = None
+    while i < frames:
+        if speech[i]:
+            if start is None:
+                start = i
+            i += 1
+            continue
+        j = i
+        while j < frames and not speech[j]:
+            j += 1
+        if start is not None and (j - i >= min_sil or j == frames):
+            keep.append((max(0.0, start * 0.03 - pad), min(duration, i * 0.03 + pad)))
+            start = None
+        i = j
+    if start is not None:
+        keep.append((max(0.0, start * 0.03 - pad), duration))
+    merged = []
+    for a, b in keep:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        elif b - a > 0.15:
+            merged.append((a, b))
+    return [(round(a, 3), round(b, 3)) for a, b in merged] or [(0.0, duration)]
+
+
 def keep_intervals(segments, duration, max_pause):
     words = [w for s in segments for w in s["words"]]
     if not words:

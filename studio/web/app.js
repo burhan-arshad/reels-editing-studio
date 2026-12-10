@@ -37,7 +37,7 @@ async function busy(btn, fn) {
 
 const STATUS = {
   planned: ["Planned", ""], scripted: ["Script ready", ""], recorded: ["Recorded", ""], queued: ["Queued", "run"],
-  editing: ["Editing", "run"], edit_failed: ["Edit failed", "bad"], review: ["Review", "run"], approved: ["Approved", "run"],
+  editing: ["Editing", "run"], edit_failed: ["Edit failed", "bad"], captions_review: ["Captions check", "bad"], review: ["Review", "run"], approved: ["Approved", "run"],
   scheduled: ["Scheduled", "run"], published: ["Published", "ok"], publish_failed: ["Publish failed", "bad"],
 };
 const chip = (st) => { const [l, c] = STATUS[st] || [st, ""]; return `<span class="chip ${c}">${l}</span>`; };
@@ -91,7 +91,7 @@ $("#deleteSeries").onclick = async () => {
 
 // ---------- day ----------
 const STAGES = [["Plan", ["planned"]], ["Script", ["scripted"]], ["Record", ["recorded"]],
-  ["Edit", ["queued", "editing", "edit_failed"]], ["Review", ["review"]], ["Publish", ["approved", "scheduled", "published", "publish_failed"]]];
+  ["Edit", ["queued", "editing", "edit_failed", "captions_review"]], ["Review", ["review"]], ["Publish", ["approved", "scheduled", "published", "publish_failed"]]];
 
 async function openDay(id) {
   if (!id) return;
@@ -154,9 +154,13 @@ function renderDay() {
       ${d.has_layout ? `<div><img alt="Layout preview" src="/media/${d.id}/layout_preview.jpg?v=${bust0}">
         <p class="muted legend"><span style="background:#FF5050"></span>Face (safe)<br><span style="background:#FFD23F"></span>Captions<br>
         <span style="background:#1FC8AA"></span>Graphics zone<br><span style="background:#5A96FF"></span>Icons</p></div>` : "<div></div>"}
-      <div>${d.has_captions ? `<p class="muted">Galat words yahan theek karo, phir “Save captions &amp; re-render” dabao (sirf captions wale steps dobara chalenge).</p>
+      <div>${d.has_captions ? `${d.status === "captions_review" ? `<p class="err">⏸ Captions check karo. Theek ho jayen to “Save &amp; continue” dabao.</p>` : ""}
+        <p class="muted">Captions video ki awaaz se auto-detect hue hain. Galat words line-by-line theek karo, ya neeche poora text paste karo.</p>
         <div class="caplist" id="caplist"><p class="muted">Loading…</p></div>
-        <div class="actions" style="margin-top:10px"><button class="primary" id="saveCaps">Save captions &amp; re-render</button></div>` : ""}</div>
+        <div class="actions" style="margin-top:10px"><button class="primary" id="saveCaps">${d.status === "captions_review" ? "Save &amp; continue editing" : "Save captions &amp; re-render"}</button></div>
+        <details style="margin-top:14px"><summary>Poora caption text paste karo (manual)</summary>
+          <label>Text (timing awaaz se khud milegi)<textarea id="fullCap" placeholder="Poora Roman Urdu text yahan paste karo..."></textarea></label>
+          <div class="actions"><button class="ghost" id="useFullCap">Use this text</button></div></details>` : ""}</div>
     </div></div>`;
   }
 
@@ -228,8 +232,16 @@ function bindDay() {
   on("saveCaps", async () => {
     const texts = [...document.querySelectorAll("#caplist input")].map((x) => x.value);
     await api(`/api/days/${d.id}/captions`, { method: "PUT", json: { texts } });
-    await api(`/api/days/${d.id}/edit`, { method: "POST", json: { from_step: "captions" } });
-    toast("Captions save, re-render shuru"); refreshDay();
+    const cont = d.status === "captions_review";
+    await api(`/api/days/${d.id}/edit`, { method: "POST", json: cont ? {} : { from_step: "captions" } });
+    toast(cont ? "Captions save, editing continue" : "Captions save, re-render shuru"); refreshDay();
+  });
+  on("useFullCap", async () => {
+    const text = $("#fullCap").value.trim(); if (!text) throw new Error("Pehle text paste karo");
+    await api(`/api/days/${d.id}/captions/fulltext`, { method: "PUT", json: { text } });
+    const cont = d.status === "captions_review";
+    await api(`/api/days/${d.id}/edit`, { method: "POST", json: cont ? {} : { from_step: "captions" } });
+    toast("Text lag gaya"); refreshDay();
   });
   on("retryPub", async () => { await api(`/api/days/${d.id}/publish-retry`, { method: "POST" }); refreshDay(); });
 }
@@ -255,7 +267,7 @@ const FIELDS = [
     ["groq_api_key", "Groq API key (gsk_..., fallback)"], ["groq_model", "Groq model (auto ya naam)"], ["llm_order", "Provider order (comma)"],
     ["gemini_fast", "Fast mode (thinking off)", ["true", "false"]], ["max_retries", "Retries per step"]]],
   ["Captions", [["whisper_model", "Whisper model", ["tiny", "base", "small", "medium"]], ["whisper_beam", "Whisper beam (1 = fastest)"], ["whisper_language", "Speech language code"],
-    ["caption_font", "Caption font name"], ["caption_size", "Caption size"], ["caption_highlight", "Highlight color"], ["words_per_caption", "Words per caption"], ["caption_margin_v", "Caption height from bottom"]]],
+    ["caption_source", "Caption source", ["speech", "script"]], ["caption_review", "Pause for caption review", ["false", "true"]], ["caption_font", "Caption font name"], ["caption_size", "Caption size"], ["caption_highlight", "Highlight color"], ["words_per_caption", "Words per caption"], ["caption_margin_v", "Caption height from bottom"]]],
   ["Editing", [["ffmpeg_path", "FFmpeg path"], ["ffprobe_path", "FFprobe path"], ["cut_pauses", "Cut pauses", ["true", "false"]], ["max_pause", "Max pause (sec)"],
     ["denoise_strength", "Noise reduction strength"], ["grade_look", "Color look", ["cinematic", "warm", "moody", "clean", "none"]],
     ["vignette", "Vignette", ["true", "false"]], ["film_grain", "Film grain", ["true", "false"]], ["focus_dim", "Dim background behind graphics", ["true", "false"]],

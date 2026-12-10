@@ -27,9 +27,8 @@ Make the edit plan. Rules:
 - Aim for roughly: 1 hook, 2-4 big_word, 2-4 cards/diagrams/bullets, plus screen if available.
 - Keep text short (max ~5 words per line, max 4 items). Text must match what is said.
 - Graphics are placed automatically in a safe zone that never covers the face, so do not describe positions.
-- icons: 4-8 emoji icons that pop beside the face for ~1.4s exactly when a concrete thing is mentioned
-  (data 📊, robot/AI 🤖, brain 🧠, phone 📱, money 💰, chai ☕, cricket 🏏, warning ⚠️, idea 💡, check ✅, cross ❌,
-  rocket 🚀, book 📚, laptop 💻, target 🎯). Not during big_word. label = 1-2 words Roman Urdu/English.
+- icons: 4-8 graphic icons that pop beside the face for ~1.4s exactly when a concrete thing is mentioned.
+  icon MUST be one of: {icon_names}. Not during big_word. label = 1-2 words Roman Urdu/English.
 - zooms: 2-5 punch-ins on the strongest emphasis words only (t = start time, dur 0.6-1.5s, scale 1.12-1.18),
   never while a graphic is on screen (framing also changes automatically at every jump cut).
 - Last 2.5s: cta card (title like "Day N+1: ...", subtitle "Follow karo").
@@ -38,12 +37,13 @@ Return ONLY JSON:
 {{"overlays": [{{"start": 0.0, "end": 2.5, "type": "keyword|bullets|diagram|code|big_word|screen|cta",
                 "title": "", "subtitle": "", "items": [], "code": "", "screen_from": 0}}],
   "zooms": [{{"t": 3.2, "dur": 0.9, "scale": 1.15}}],
-  "icons": [{{"t": 5.1, "emoji": "🤖", "label": "AI"}}]}}"""
+  "icons": [{{"t": 5.1, "icon": "robot", "label": "AI"}}]}}"""
 
 
 def direct(words_chunks, sections, duration, screen_len=0.0, cta_title=""):
     chunk_txt = "\n".join(f"{c['start']:.1f}-{c['end']:.1f}: {c['text']}" for c in words_chunks)
-    plan = ask(PROMPT.format(dur=duration, has_screen=screen_len > 0, screen_len=screen_len,
+    from ..media.icons import ICONS
+    plan = ask(PROMPT.format(icon_names=", ".join(ICONS), dur=duration, has_screen=screen_len > 0, screen_len=screen_len,
                              chunks=chunk_txt[:12000], sections=sections),
                system=SYSTEM, json_mode=True)
     return sanitize(plan, duration, screen_len, cta_title)
@@ -95,14 +95,48 @@ def sanitize(plan, duration, screen_len, cta_title):
             t = float(ic.get("t", 0))
         except (TypeError, ValueError):
             continue
-        emoji = str(ic.get("emoji", "")).strip()[:4]
-        if not emoji or t < 0.5 or t > duration - 1.6 or t - last < 1.8:
+        from ..media.icons import resolve
+        name = resolve(ic.get("icon") or ic.get("emoji") or "")
+        if not name or t < 0.5 or t > duration - 1.6 or t - last < 1.8:
             continue
         if any(a - 0.3 < t < b + 0.2 for a, b in bigs):
             continue
-        icons.append({"type": "icon", "start": round(t, 2), "end": round(t + 1.4, 2), "emoji": emoji,
+        icons.append({"type": "icon", "start": round(t, 2), "end": round(t + 1.4, 2), "icon": name,
                       "label": str(ic.get("label", ""))[:12]})
         last = t
     gfx = [(o["start"], o["end"]) for o in out if o["type"] != "big_word"]
     zooms = [z for z in zooms if not any(a - 0.2 < z["t"] < b for a, b in gfx)]
     return {"overlays": out, "zooms": zooms[:6], "icons": icons[:8]}
+
+
+ICON_HINTS = [("data", "data"), ("dataset", "data"), ("model", "network"), ("neural", "network"), ("brain", "brain"),
+              ("dimagh", "brain"), ("ai", "robot"), ("code", "code"), ("python", "code"), ("idea", "idea"),
+              ("goal", "target"), ("paisa", "money"), ("price", "money"), ("graph", "chart"), ("accuracy", "chart"),
+              ("khatra", "warning"), ("galat", "cross"), ("sahi", "check"), ("seekh", "book"), ("learn", "book")]
+
+
+def fallback_plan(chunks, sections, duration, screen_len=0.0, cta_title=""):
+    """LLM na chale to bhi video bane: script ke sections se deterministic edit plan."""
+    vis = [(s.get("visual") or {}, s.get("say", "")) for s in sections]
+    vis = [(v, t) for v, t in vis if v.get("type") in ("keyword", "bullets", "diagram", "code", "big_word", "screen")]
+    first_title = (sections[0].get("visual", {}).get("title") if sections else "") or "Dekhiye"
+    overlays = [{"start": 0.0, "end": 2.4, "type": "keyword", "title": first_title[:40], "subtitle": ""}]
+    span_start, span_end = 3.0, max(3.5, duration - 3.2)
+    n = max(1, len(vis))
+    slot = (span_end - span_start) / n
+    icons = []
+    for i, (v, said) in enumerate(vis):
+        a = span_start + i * slot
+        b = min(a + min(3.8, max(1.6, slot - 0.4)), span_end)
+        t = v["type"]
+        if t == "screen" and screen_len <= 0:
+            t = "keyword"
+        overlays.append({"start": round(a, 2), "end": round(b, 2), "type": t, "title": v.get("title", "")[:40],
+                         "subtitle": v.get("subtitle", ""), "items": v.get("items") or [], "code": v.get("code", ""),
+                         "screen_from": 0})
+        low = said.lower()
+        for kw, ic in ICON_HINTS:
+            if kw in low.split() or kw in low:
+                icons.append({"t": round(b + 0.2, 2), "icon": ic, "label": kw.title()})
+                break
+    return sanitize({"overlays": overlays, "zooms": [], "icons": icons}, duration, screen_len, cta_title)

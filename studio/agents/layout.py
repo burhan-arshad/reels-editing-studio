@@ -10,6 +10,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 from ..config import settings
 from ..llm import ask, note
+
+_say = note
 from ..media import ff
 
 TOP_SAFE = 110       # upar: progress bar + handle
@@ -34,6 +36,8 @@ def _frames(video: Path, duration: float, work: Path, n=10):
 
 def _cascade(name):
     import cv2
+    if not hasattr(cv2, "CascadeClassifier"):
+        return None
     from ..config import ROOT
     for base in (str(ROOT / "assets" / "models") + "/", getattr(getattr(cv2, "data", None), "haarcascades", "")):
         c = cv2.CascadeClassifier(base + name)
@@ -47,7 +51,7 @@ def _detect(paths):
     casc = _cascade("haarcascade_frontalface_default.xml")
     prof = _cascade("haarcascade_profileface.xml")
     if casc is None:
-        note("Layout: face model file nahi mili, fallback use hoga")
+        _say("Layout: OpenCV face detector available nahi (setup.bat dobara chalao), fallback use hoga")
         return []
     boxes = []
     for p in paths:
@@ -69,25 +73,32 @@ def _vision_face(paths, W, H):
     imgs = [Path(p).read_bytes() for p in paths[:2]]
     r = ask("Find the main person's face in these video frames (same video). Return ONLY JSON "
             '{"x": left, "y": top, "w": width, "h": height} as fractions 0-1 of the frame, '
-            'or {"none": true} if no face.', json_mode=True, lite=True, images=imgs)
+            'or {"none": true} if no face.', json_mode=True, lite=True, images=imgs, budget=45)
     if r.get("none"):
         return None
     return [int(float(r["x"]) * W), int(float(r["y"]) * H), int(float(r["w"]) * W), int(float(r["h"]) * H)]
 
 
-def plan_layout(video: Path, duration: float, work: Path) -> dict:
+def plan_layout(video: Path, duration: float, work: Path, log=None) -> dict:
+    global _say
+    _say = (lambda m: (note(m), log(m))) if log else note
     s = settings()
     W, H = int(s["width"]), int(s["height"])
     paths = _frames(video, duration, work)
-    boxes = _detect(paths) if paths else []
+    try:
+        boxes = _detect(paths) if paths else []
+    except Exception as e:                      # OpenCV masla kabhi poora step fail na kare
+        _say(f"Layout: OpenCV face detection nahi chali ({str(e)[:80]}), AI vision try kar raha hoon")
+        boxes = []
     source = "opencv"
+    _say(f"Layout: OpenCV ne {len(boxes)}/{len(paths)} frames me face pakra")
     if len(boxes) < max(2, len(paths) // 4):
         source = "gemini-vision"
         try:
             vb = _vision_face(paths, W, H) if paths else None
             boxes = [vb] if vb else []
         except Exception as e:
-            note(f"Layout: vision fallback fail: {str(e)[:100]}")
+            _say(f"Layout: vision fallback fail: {str(e)[:100]}")
             boxes = []
     if boxes:
         x = int(statistics.median(b[0] for b in boxes))
@@ -142,7 +153,7 @@ def plan_layout(video: Path, duration: float, work: Path) -> dict:
               "option": choice}
     if paths:
         _preview(paths[len(paths) // 2], layout, work / "layout_preview.jpg")
-    note(f"Layout: face {source}, captions y={caption_y}, graphics zone y={gfx['y']}..{gfx['y'] + gfx['h']}")
+    _say(f"Layout: face {source}, captions y={caption_y}, graphics zone y={gfx['y']}..{gfx['y'] + gfx['h']}")
     return layout
 
 

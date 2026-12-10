@@ -72,8 +72,14 @@ def _step(name, day, st, work: Path):
         _jw(work / "raw_segments.json", speech.transcribe(work / "clean.wav"))
     elif name == "cut":
         segs = _jr(work / "raw_segments.json")
-        iv = speech.keep_intervals(segs, v["raw_duration"], float(s["max_pause"])) if s["cut_pauses"] \
-            else [(0.0, v["raw_duration"])]
+        if s["cut_pauses"]:
+            iv = speech.silence_intervals(work / "clean.wav", v["raw_duration"], float(s["max_pause"]))
+            kept = sum(b - a for a, b in iv)
+            if kept < v["raw_duration"] * 0.35:      # itna zyada katna galat lagta hai -> safe side
+                _log(day["id"], f"Silence detection ne {kept:.1f}s hi rakha, cut skip kar raha hoon")
+                iv = [(0.0, v["raw_duration"])]
+        else:
+            iv = [(0.0, v["raw_duration"])]
         speech.cut_video(raw, work / "clean.wav", iv, work / "cut.mp4", work, log=lambda m: _log(day["id"], m))
         _jw(work / "segments.json", speech.shift_segments(segs, iv))
         acc, pts = 0.0, []
@@ -86,12 +92,18 @@ def _step(name, day, st, work: Path):
     elif name == "romanize":
         segs = _jr(work / "segments.json")
         ref = (day.get("script") or {}).get("teleprompter", "")
-        lines = writers.romanize(segs, ref)
+        try:
+            lines = writers.romanize(segs, ref, s["caption_source"])
+        except Exception as e:      # AI fail: raw speech text rakho aur tumse review karwao
+            _log(day["id"], f"Roman Urdu conversion fail ({str(e)[:100]}). Raw text rakha hai, captions manually theek karo")
+            lines = [x["text"] for x in segs]
+            v["needs_caption_review"] = True
         words = speech.roman_words(segs, lines)
         _jw(work / "words.json", words)
         _jw(work / "chunks.json", speech.chunk_words(words, int(s["words_per_caption"])))
     elif name == "layout":
-        _jw(work / "layout.json", layout_agent.plan_layout(work / "cut.mp4", v["duration"], work))
+        _jw(work / "layout.json", layout_agent.plan_layout(work / "cut.mp4", v["duration"], work,
+                                                                            log=lambda m: _log(day["id"], m)))
     elif name == "grade":
         frames = grade.sample_frames(work / "cut.mp4", v["duration"], work / "frames")
         avg, stats = grade.analyze(frames)
@@ -104,8 +116,13 @@ def _step(name, day, st, work: Path):
         screen_len = ff.probe(day["raw_screen"])["duration"] if day.get("raw_screen") else 0.0
         nxt = db.q1("SELECT title FROM days WHERE series_id=? AND day_no=?", (day["series_id"], day["day_no"] + 1))
         cta = f"Day {day['day_no'] + 1}: {nxt['title']}" if nxt else "Series complete!"
-        _jw(work / "plan.json", director.direct(chunks, json.dumps(sections, ensure_ascii=False)[:8000],
-                                                v["duration"], screen_len, cta))
+        try:
+            plan = director.direct(chunks, json.dumps(sections, ensure_ascii=False)[:8000],
+                                   v["duration"], screen_len, cta)
+        except Exception as e:      # AI na chale to bhi video bane
+            _log(day["id"], f"Director AI fail ({str(e)[:100]}), script se simple plan bana raha hoon")
+            plan = director.fallback_plan(chunks, sections, v["duration"], screen_len, cta)
+        _jw(work / "plan.json", plan)
     elif name == "visuals":
         plan = _jr(work / "plan.json")
         lay = _jr(work / "layout.json")
@@ -163,7 +180,17 @@ def _step(name, day, st, work: Path):
         series = db.q1("SELECT * FROM series WHERE id=?", (day["series_id"],))
         total = db.q1("SELECT COUNT(*) n FROM days WHERE series_id=?", (day["series_id"],))["n"]
         words = " ".join(w["w"] for w in _jr(work / "words.json"))
-        meta = writers.write_copy(series["title"], day, total, words, s["brand_handle"])
+        try:
+            meta = writers.write_copy(series["title"], day, total, words, s["brand_handle"])
+        except Exception as e:      # video ban chuki hai; AI na chale to simple titles, tum edit kar lena
+            _log(day["id"], f"Copywriter AI fail ({str(e)[:80]}), simple title/caption bana diya, Review me edit karo")
+            t = (day.get("plan") or {}).get("title_roman") or day["title"]
+            meta = {"youtube": {"title": f"{t} | Day {day['day_no']}/{total} #Shorts",
+                                "description": f"{day['title']}\n\nDay {day['day_no']} of {total}: {series['title']}\n"
+                                               "#AI #MachineLearning #Shorts", "tags": ["AI", "machine learning", "urdu"]},
+                    "instagram": {"caption": f"{t}\nDay {day['day_no']}/{total}\nSave karo aur follow karo!",
+                                  "hashtags": ["#ai", "#machinelearning", "#urdu", "#reels", "#learnai"]},
+                    "thumbnail_text": t[:20], "first_comment": ""}
         v["thumb_text"] = meta.get("thumbnail_text")
         db.update("days", day["id"], meta=meta)
 
@@ -193,8 +220,13 @@ def run_edit(day_id, from_step=None):
                 _log(day_id, f"▶ {name}")
                 _step(name, db.get_day(day_id), st, work)
                 st["done"].append(name)
-                db.update("days", day_id, edit_state=st)
                 _log(day_id, f"✔ {name} ({time.time() - t0:.0f}s)")
+                if name == "romanize" and (settings()["caption_review"] or st["vars"].pop("needs_caption_review", False)):
+                    st["status"], st["step"] = "paused", None
+                    db.update("days", day_id, edit_state=st, status="captions_review")
+                    _log(day_id, "⏸ Captions check karo (neeche editor), phir 'Continue editing' dabao")
+                    return
+                db.update("days", day_id, edit_state=st)
                 break
             except Exception as e:
                 _log(day_id, f"✖ {name} attempt {attempt}: {str(e)[:600]}")
@@ -371,3 +403,17 @@ def save_captions(day_id, texts):
         c["text"] = " ".join(toks)
     _jw(work / "chunks.json", chunks)
     _log(day_id, "Captions manually edit hue")
+
+
+def set_caption_text(day_id, text):
+    """Manual option: poora caption text paste karo, timing video ki awaaz (whisper words) se milti hai."""
+    work = day_dir(day_id)
+    segs = _jr(work / "segments.json")
+    ws = [w for sg in segs for w in sg["words"]]
+    if not ws:
+        raise RuntimeError("Speech timing nahi mili, pehle transcribe step chalao")
+    pseudo = [{"start": ws[0]["start"], "end": ws[-1]["end"], "words": ws, "text": ""}]
+    words = speech.roman_words(pseudo, [" ".join(str(text).split())])
+    _jw(work / "words.json", words)
+    _jw(work / "chunks.json", speech.chunk_words(words, int(settings()["words_per_caption"])))
+    _log(day_id, f"Captions manually paste hue ({len(words)} words)")

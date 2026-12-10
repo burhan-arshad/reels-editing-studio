@@ -10,6 +10,7 @@ DATA.mkdir(exist_ok=True)
 DAYS_DIR.mkdir(exist_ok=True)
 
 DEFAULTS = {
+    "settings_version": 3,
     # --- LLMs ---
     "gemini_api_key": "",
     "gemini_model": "auto",            # auto = API se available flash model khud dhoondo
@@ -30,6 +31,8 @@ DEFAULTS = {
     "caption_highlight": "#FFD23F",
     "caption_margin_v": 560,           # IG UI ke upar rakhne ke liye
     "words_per_caption": 3,
+    "caption_source": "speech",        # speech = jo video me bola gaya (auto) / script = script ke alfaaz se milao
+    "caption_review": False,           # True = romanize ke baad ruk jao, tum captions check/edit karo phir continue
     # --- Editing ---
     "ffmpeg_path": "ffmpeg",
     "ffprobe_path": "ffprobe",
@@ -80,6 +83,12 @@ def settings() -> dict:
             data.pop(k, None)
         if isinstance(data.get("llm_order"), list):
             data["llm_order"] = ["groq" if x == "grok" else x for x in data["llm_order"]]
+        if int(data.get("settings_version", 1)) < 3:      # purani defaults ko naye defaults pe lao
+            if data.get("whisper_model") == "base":
+                data["whisper_model"] = "small"
+            if data.get("grade_look") in ("clean", "teal_orange"):
+                data["grade_look"] = "cinematic"
+            data["settings_version"] = 3
         if data.get("gemini_model") == "gemini-flash-latest":
             data.pop("gemini_model")          # 404 wala alias -> auto-detect
         if data.get("gemini_lite_model") == "gemini-flash-lite-latest":

@@ -206,53 +206,23 @@ def make_thumbnail(frame: Path, text: str, out: Path, W=1080, H=1920):
     im.convert("RGB").save(out, quality=92)
 
 
-# ---------- emoji / icons ----------
-EMOJI_FONTS = ["C:/Windows/Fonts/seguiemj.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
-               "/System/Library/Fonts/Apple Color Emoji.ttc"]
-
-
-def emoji_image(ch: str, size: int):
-    """Color emoji ko RGBA image banao. Windows: Segoe UI Emoji. Na bane to None."""
-    for p in EMOJI_FONTS:
-        if not os.path.exists(p):
-            continue
-        try:
-            native = 109 if "Noto" in p else size      # Noto (CBDT) sirf 109 pe render hota hai
-            f = ImageFont.truetype(p, native)
-            im = Image.new("RGBA", (int(native * 1.4), int(native * 1.4)), (0, 0, 0, 0))
-            ImageDraw.Draw(im).text((native * 0.1, native * 0.1), ch, font=f, embedded_color=True)
-            bb = im.getbbox()
-            if not bb:
-                continue
-            im = im.crop(bb)
-            arr = im.convert("RGB").getcolors(4096)
-            if arr is not None and len(arr) < 6:      # monochrome = color support nahi
-                continue
-            r = size / max(im.size)
-            return im.resize((max(1, int(im.width * r)), max(1, int(im.height * r))), Image.LANCZOS)
-        except Exception:
-            continue
-    return None
-
-
-def icon_badge(ch: str, label: str, size: int):
-    """Emoji (ya fallback badge) + chhota label, gol white background ke sath."""
-    em = emoji_image(ch, int(size * 0.62)) if ch else None
+# ---------- graphic icons ----------
+def icon_badge(name: str, label: str, size: int):
+    """Apna graphic icon (icons.py) white rounded card pe + chhota label."""
+    from .icons import draw_icon
     im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    d.ellipse([6, 10, size - 6, size - 2], fill=(0, 0, 0, 70))
-    d.ellipse([4, 4, size - 8, size - 8], fill=(255, 255, 255, 245), outline=MARKER, width=8)
-    if em is not None:
-        im.alpha_composite(em, ((size - 4 - em.width) // 2, (size - 4 - em.height) // 2 - (14 if label else 0)))
-    else:
-        txt = (label or ch or "?")[:3].upper()
-        fnt = font("bold", int(size * 0.28))
-        d.text(((size - 4 - d.textlength(txt, font=fnt)) / 2, size * 0.32), txt, font=fnt, fill=INK_SOLID)
-        label = ""
+    d.rounded_rectangle([8, 12, size - 4, size - 2], int(size * .22), fill=(0, 0, 0, 80))
+    d.rounded_rectangle([4, 4, size - 8, size - 8], int(size * .22), fill=(255, 255, 255, 250), outline=MARKER, width=7)
+    ic_size = int(size * (0.56 if label else 0.7))
+    ic = draw_icon(name, ic_size)
+    if ic is not None:
+        im.alpha_composite(ic, ((size - 4 - ic_size) // 2, int(size * (0.1 if label else 0.13))))
     if label:
-        fnt = font("bold", 30)
+        fnt = font("bold", max(20, int(size * 0.13)))
         t = label[:12]
+        while d.textlength(t, font=fnt) > size - 36 and len(t) > 3:
+            t = t[:-1]
         tw = d.textlength(t, font=fnt)
-        d.rounded_rectangle([(size - tw) / 2 - 14, size - 70, (size + tw) / 2 + 14, size - 28], 14, fill=INK_SOLID)
-        d.text(((size - tw) / 2, size - 68), t, font=fnt, fill=WHITE)
+        d.text(((size - 4 - tw) / 2, size * 0.7), t, font=fnt, fill=INK_SOLID)
     return im

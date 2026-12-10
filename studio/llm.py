@@ -74,16 +74,31 @@ def _ver(n):
     return float(m.group(1)) if m else 0.0
 
 
+_clients = {}
+
+
 def _gclient(timeout=TIMEOUT_S):
+    """Client cache: temporary client garbage-collect hokar band ho jata tha ('client has been closed')."""
     from google import genai
     from google.genai import types
-    return genai.Client(api_key=settings()["gemini_api_key"],
-                        http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+    key = (settings()["gemini_api_key"], int(timeout))
+    with _lock:
+        c = _clients.get(key)
+        if c is None:
+            c = genai.Client(api_key=key[0], http_options=types.HttpOptions(timeout=int(timeout * 1000)))
+            _clients[key] = c
+        return c
+
+
+def _reset_clients():
+    with _lock:
+        _clients.clear()
 
 
 def gemini_models():
     out = []
-    for m in _gclient(30).models.list():
+    client = _gclient(30)
+    for m in list(client.models.list()):
         name = m.name.split("/")[-1]
         acts = getattr(m, "supported_actions", None) or []
         if acts and "generateContent" not in acts:
@@ -183,10 +198,12 @@ def pool(provider, lite=False):
     return names
 
 
-def ask(prompt, system="", json_mode=False, lite=False, images=None):
+def ask(prompt, system="", json_mode=False, lite=False, images=None, budget=None):
+    """budget = max seconds (chhote/optional kaam ke liye kam rakho taake pipeline na ruke)."""
     s = settings()
+    budget = budget or TOTAL_BUDGET_S
     t_start, errors = time.time(), []
-    while time.time() - t_start < TOTAL_BUDGET_S:
+    while time.time() - t_start < budget:
         tried_any, soonest = False, None
         for prov in s["llm_order"]:
             if prov not in PROVIDERS or not s.get(PROVIDERS[prov]["key"]):
@@ -194,7 +211,10 @@ def ask(prompt, system="", json_mode=False, lite=False, images=None):
             try:
                 models = pool(prov, lite)
             except Exception as e:
+                if "closed" in str(e).lower():
+                    _reset_clients()
                 errors.append(f"{prov}: {str(e)[:150]}")
+                note(f"{prov}: models list nahi mili ({str(e)[:100]})")
                 continue
             for model in models:
                 ck = f"{prov}:{model}"
@@ -215,6 +235,10 @@ def ask(prompt, system="", json_mode=False, lite=False, images=None):
                     note(f"{model} ka JSON kharab tha → agla model")
                     _cool[ck] = time.time() + 30
                 except Exception as e:
+                    if "client has been closed" in str(e).lower():
+                        _reset_clients()
+                        note(f"{model}: connection reset, dobara try")
+                        continue
                     c = _classify(e)
                     if isinstance(c, LLMError):
                         errors.append(f"{prov}: {c}")
@@ -233,7 +257,9 @@ def ask(prompt, system="", json_mode=False, lite=False, images=None):
         if not tried_any and soonest is None:
             break                                   # koi provider/key hi nahi
         if soonest:
-            wait = max(2, min(60, soonest - time.time()))
+            wait = max(2, min(60, soonest - time.time(), budget - (time.time() - t_start)))
+            if wait <= 2 and time.time() - t_start >= budget - 2:
+                break
             note(f"Sab models busy, {wait:.0f}s intezar...")
             time.sleep(wait)
     raise LLMError("AI models se jawab nahi mila:\n" + "\n".join(errors[-6:]) +

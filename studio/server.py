@@ -188,6 +188,15 @@ def get_caps(day_id: int):
     return pipeline.get_captions(day_id)
 
 
+@app.put("/api/days/{day_id}/captions/fulltext")
+def put_caps_text(day_id: int, data: dict = Body(...)):
+    try:
+        pipeline.set_caption_text(day_id, data.get("text", ""))
+    except Exception as e:
+        _err(e)
+    return {"ok": True}
+
+
 @app.put("/api/days/{day_id}/captions")
 def put_caps(day_id: int, data: dict = Body(...)):
     pipeline.save_captions(day_id, data.get("texts", []))

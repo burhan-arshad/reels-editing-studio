@@ -38,6 +38,7 @@ chal raha hai. Settings → **Test AI keys** se list aur busy models dekh sakte 
 | Cheez | Kab aati hai | Sound |
 |---|---|---|
 | Hook card (words ek ek karke + yellow underline) | Pehle 2.5 sec | whoosh |
+| Graphic icons (apni icon library: brain, robot, data, chart, network, idea, code...) | Jab koi cheez naam se li jaye, face ke side pe | pop |
 | **Big word slam** (bara lafz + white flash + camera shake) | Jab tum sab se important term bolo, 2–4 dafa | impact |
 | Bullets (points ek ek karke slide-in) | Jab tum list bata rahe ho | pop har point pe |
 | Diagram (boxes ek ek karke pop + arrows grow) | Process / flow samjhate waqt | pop har box pe |
@@ -55,12 +56,17 @@ Behtar sound chahiye to `assets/sfx/` me same naam se file rakh do (`whoosh.mp3`
 Edit Director agent tumhari awaaz ke transcript se decide karta hai ke kaunsi graphic kis second pe aaye.
 **Layout Agent** video ke frames nikal ke tumhara face dhoondta hai aur decide karta hai:
 captions kahan (aam tor pe chin ke neeche), graphics kis khali zone me (face kabhi cover nahi hota), icons face ke
-side pe. Edit section me **layout preview** dikhta hai (laal = face, peela = captions, hara = graphics, neela = icons).
+side pe (apne banaye hue graphic icons, emoji nahi). Edit section me **layout preview** dikhta hai (laal = face, peela = captions, hara = graphics, neela = icons).
 Zone chhota ho to diagram khud horizontal ban jata hai.
 
 Aur effects: cinematic color grade (auto exposure + S-curve + teal/orange split toning), har jump cut pe framing
 change (1.0x / 1.08x, face-centered, koi jitter nahi), graphics ke waqt background halka dim, vignette, film grain.
 Settings → Editing me sab on/off.
+
+**Captions auto-detect:** captions video ki awaaz se khud bante hain (Whisper + AI Roman Urdu me likhta hai jo tum ne actually bola).
+Settings → Captions: `Caption source = script` karo to script ke alfaaz se milaye ga. `Pause for caption review = true` karo to
+Roman Urdu step ke baad pipeline ruk jati hai, tum captions check karte ho, phir **Save & continue**. AI band ho tab bhi
+yahi review aata hai. Ya poora text paste kar do (timing awaaz se khud milegi).
 
 **Captions galat hon:** Edit section me har caption line ek box me hai — theek karo → **Save captions & re-render**
 (sirf caption wale steps dobara chalte hain). Whisper default ab `small` hai (Urdu ke liye behtar).
@@ -168,6 +174,10 @@ reels-studio/
 | Series/script pe kuch hota nazar nahi aata | Neeche wala status panel dekho (live batata hai kaunsa agent, kaunsa model, kitne second). Koi request 150s se zyada atke to khud cancel + retry hoti hai. Yahi lines run.bat ki black window me bhi aati hain |
 | `404 model not found` / model busy | Kuch karne ki zaroorat nahi, app khud agla model use karti hai |
 | Face ke upar graphics | Layout preview dekho; face detect na ho to roshni behtar karo, camera ki taraf dekho |
+| `cv2 has no attribute CascadeClassifier` | `setup.bat` dobara chalao (OpenCV 4.x install hoga). Tab tak bhi edit nahi rukta, AI vision fallback chalta hai |
+| `client has been closed` / sab AI fail | Is version me fix hai. Phir bhi AI fail ho to pipeline rukti nahi: director script se plan banata hai, captions review pe ruk jate hain, titles simple ban jate hain |
+| Video aadhi kat gayi | Ab pauses audio ki loudness se katte hain, Whisper pe depend nahi. 65% se zyada katna ho to cut skip hota hai |
+| Video dhundli | Phone se original file bhejo (WhatsApp wali compress hoti hai), 1080p 30fps record karo |
 | Series me din kam bane | Ab planner pehle outline banata hai, count check karta hai, kam ho to dobara — exact din bante hain |
 | Captions me galat words | Review se pehle `data/days/<id>/words.json` edit karo → **Redo from step: captions** |
 | Visual galat time pe | `data/days/<id>/plan.json` edit karo → **Redo from step: visuals** |

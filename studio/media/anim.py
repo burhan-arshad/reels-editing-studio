@@ -384,7 +384,7 @@ def render_animated(o: dict, outdir: Path, fps: int, zone=None):
 
 def build_icon(o, size=210):
     from .visuals import icon_badge
-    img = icon_badge(o.get("emoji", ""), o.get("label", ""), size)
+    img = icon_badge(o.get("icon", ""), o.get("label", ""), size)
     c = Card(None)
     c.sprites.append(Sprite(img, 20, 20, 0.0, "pop", 0.35))
     c.min_size = (size + 40, size + 40)

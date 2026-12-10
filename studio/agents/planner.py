@@ -25,7 +25,7 @@ Now write details for days {a} to {b} ONLY (exactly {k} items). Rules:
 - "mode" = "explain" when talking-head + graphics is enough; "explain+demo" ONLY when a tiny laptop demo
   (Colab / a library call / a tool) genuinely helps and fits in under 40 seconds of screen time.
 - real_life_example: everyday Pakistani-life analogy (chai dhaba, cricket, rickshaw, bazaar, exams, WhatsApp...).
-- visual_ideas: 2-4 simple visuals (diagram A->B->C, keyword, bullet list, tiny code, an emoji icon).
+- visual_ideas: 2-4 simple visuals (diagram A->B->C, keyword, bullet list, tiny code, a simple icon).
 Return ONLY JSON: {{"days": [{{"day": {a}, "title": "...", "title_roman": "Roman Urdu title",
   "goal": "one line", "key_points": ["..."], "real_life_example": "...", "mode": "explain" | "explain+demo",
   "demo": "what to show on laptop, or empty", "visual_ideas": ["..."], "duration_sec": 60}}]}}"""

@@ -10,6 +10,20 @@ English technical words in normal English spelling (machine learning, dataset, m
 If the speaker clearly said something not in the script, write that in Roman Urdu. Never translate to English,
 never merge or split segments, never add words that were not spoken."""
 
+SPEECH_SYS = """You are a caption transcriber. A speech recognizer produced rough segments of Urdu speech
+(often in Urdu/Hindi script, with mistakes). Write what the speaker ACTUALLY SAID in each segment as clean Roman Urdu
+(Urdu in English letters, WhatsApp style spelling). English technical words in normal English spelling (machine learning,
+dataset, model, training). Use the optional script ONLY to get the spelling of technical terms and names right; never copy
+script sentences that were not said. Do not translate to English, do not merge or split segments, do not add words."""
+
+SPEECH_PROMPT = """SPELLING HINTS (what the speaker may have planned to say; technical terms only):
+{script}
+
+RECOGNIZED SEGMENTS (index | start-end seconds | rough text):
+{segs}
+
+Return ONLY JSON: {{"lines": ["roman urdu for segment 0", "..."]}} with EXACTLY {n} lines in the same order."""
+
 ROMAN_PROMPT = """SCRIPT (what the speaker read):
 {script}
 
@@ -19,7 +33,7 @@ RECOGNIZED SEGMENTS (index | start-end seconds | rough text):
 Return ONLY JSON: {{"lines": ["clean roman urdu for segment 0", "..."]}} with EXACTLY {n} lines in the same order."""
 
 
-def romanize(segments, reference_script: str):
+def romanize(segments, reference_script: str, mode: str = "speech"):
     out = []
     batch = 30
     for i in range(0, len(segments), batch):
@@ -27,8 +41,12 @@ def romanize(segments, reference_script: str):
         rows = "\n".join(f"{j} | {s['start']:.1f}-{s['end']:.1f} | {s['text']}" for j, s in enumerate(part))
         lines = []
         for attempt in range(2):
-            data = ask(ROMAN_PROMPT.format(script=reference_script[:7000], segs=rows, n=len(part)),
-                       system=ROMAN_SYS, json_mode=True)
+            if mode == "script":
+                data = ask(ROMAN_PROMPT.format(script=reference_script[:7000], segs=rows, n=len(part)),
+                           system=ROMAN_SYS, json_mode=True)
+            else:
+                data = ask(SPEECH_PROMPT.format(script=reference_script[:4000], segs=rows, n=len(part)),
+                           system=SPEECH_SYS, json_mode=True)
             lines = [str(x) for x in data.get("lines", [])]
             if len(lines) == len(part):
                 break
