@@ -1,5 +1,5 @@
 """FastAPI server: UI + REST API. Run: python -m uvicorn studio.server:app --port 8765"""
-import asyncio, shutil, threading, time, uuid
+import asyncio, json, shutil, threading, time, uuid
 from datetime import datetime
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Body
@@ -62,6 +62,63 @@ def health():
 async def llm_test():
     from .llm import diagnose
     return await asyncio.to_thread(diagnose)
+
+
+@app.get("/api/integrations/test")
+async def integrations_test():
+    return await asyncio.to_thread(_test_integrations)
+
+
+def _test_integrations():
+    import httpx
+    from .config import ROOT
+    s = settings()
+    out = {}
+
+    def check(name, fn):
+        try:
+            out[name] = {"ok": True, "detail": fn()}
+        except Exception as e:
+            out[name] = {"ok": False, "detail": str(e)[:160]}
+
+    def groq():
+        if not s["groq_api_key"]:
+            raise RuntimeError("Groq key nahi (ASR + LLM dono ke liye)")
+        from .llm import groq_models
+        ms = groq_models()
+        return f"OK, {len(ms)} models; ASR: {s['groq_asr_model']}"
+
+    def freesound():
+        if not s["freesound_api_key"]:
+            raise RuntimeError("key nahi (optional) — built-in soft sounds use hongi")
+        from .integrations import freesound as fs
+        r = fs._search("whoosh", s["freesound_api_key"])
+        return f"OK, {len(r)} CC0 results"
+
+    def iconify():
+        r = httpx.get("https://api.iconify.design/search", params={"query": "brain", "limit": 3}, timeout=15)
+        r.raise_for_status()
+        return f"OK: {', '.join(r.json().get('icons', [])[:3])}"
+
+    def rnnoise():
+        if not (ROOT / "assets" / "models" / "bd.rnnn").exists():
+            raise RuntimeError("model file missing")
+        return "OK (arnndn)"
+
+    def vad():
+        from faster_whisper.vad import get_speech_timestamps  # noqa
+        return "OK (Silero VAD)"
+
+    def opencv():
+        import cv2
+        if not hasattr(cv2, "CascadeClassifier"):
+            raise RuntimeError(f"OpenCV {cv2.__version__} me face detector nahi, setup.bat chalao")
+        return f"OK {cv2.__version__}"
+
+    for n, f in [("Groq (ASR+LLM)", groq), ("Freesound SFX", freesound), ("Iconify icons", iconify),
+                 ("RNNoise denoise", rnnoise), ("Silero VAD (trim)", vad), ("OpenCV face", opencv)]:
+        check(n, f)
+    return out
 
 
 @app.post("/api/youtube/connect")
@@ -178,6 +235,12 @@ def get_day(day_id: int):
     d["has_thumb"] = (w / "thumbnail.jpg").exists()
     d["steps"] = pipeline.STEPS
     d["step_labels"] = pipeline.STEP_LABELS
+    for key, fn in (("trim", "trim.json"), ("plan_out", "plan.json")):
+        f = w / fn
+        d[key] = json.loads(f.read_text("utf-8")) if f.exists() else None
+    sp = w / "spoken_script.txt"
+    d["spoken"] = sp.read_text("utf-8") if sp.exists() else ""
+    d["has_grade"] = (w / "grade_compare.jpg").exists()
     d["has_layout"] = (w / "layout_preview.jpg").exists()
     d["has_captions"] = (w / "chunks.json").exists()
     return d
@@ -309,7 +372,7 @@ def publish_retry(day_id: int):
 
 @app.get("/media/{day_id}/{name}")
 def media(day_id: int, name: str):
-    if name not in ("final.mp4", "thumbnail.jpg", "cut.mp4", "layout_preview.jpg"):
+    if name not in ("final.mp4", "thumbnail.jpg", "cut.mp4", "layout_preview.jpg", "grade_compare.jpg"):
         raise HTTPException(404)
     p = day_dir(day_id) / name
     if not p.exists():

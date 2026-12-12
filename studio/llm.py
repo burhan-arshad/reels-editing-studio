@@ -28,10 +28,27 @@ class Dead(Exception):
     pass
 
 
+def _file_logger():
+    import logging, logging.handlers
+    from .config import DATA
+    lg = logging.getLogger("studio")
+    if not lg.handlers:
+        h = logging.handlers.RotatingFileHandler(DATA / "studio.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
+        h.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+        lg.addHandler(h)
+        lg.setLevel(logging.INFO)
+    return lg
+
+
 def note(msg):
+    """Live activity: UI panel + run.bat window + data/studio.log (rotating)."""
     line = f"[{time.strftime('%H:%M:%S')}] {msg}"
     ACTIVITY.append(line)
     print(line, flush=True)
+    try:
+        _file_logger().info(msg)
+    except Exception:
+        pass
 
 
 def parse_json(text: str):
@@ -115,11 +132,11 @@ def rank_gemini(names, lite):
     return sorted(set(names), key=key)
 
 
-def _gemini_call(model, prompt, system, json_mode, images):
+def _gemini_call(model, prompt, system, json_mode, images, temperature=0.7):
     from google.genai import types
     client = _gclient()
     contents = [types.Part.from_bytes(data=b, mime_type="image/jpeg") for b in (images or [])] + [prompt]
-    kw = dict(system_instruction=system or None, temperature=0.7,
+    kw = dict(system_instruction=system or None, temperature=temperature,
               response_mime_type="application/json" if json_mode else "text/plain")
     if settings().get("gemini_fast", True):
         kw["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
@@ -154,11 +171,11 @@ def groq_models():
     return sorted(ids, key=lambda i: next((k for k, p in enumerate(GROQ_PREF) if p in i), 99))
 
 
-def _groq_call(model, prompt, system, json_mode, images):
+def _groq_call(model, prompt, system, json_mode, images, temperature=0.7):
     if images:
         raise Dead("Groq pe images nahi")
     s = settings()
-    body = {"model": model, "temperature": 0.7,
+    body = {"model": model, "temperature": temperature,
             "messages": ([{"role": "system", "content": system}] if system else [])
             + [{"role": "user", "content": prompt + ("\nReturn valid JSON only." if json_mode else "")}]}
     if json_mode:
@@ -198,7 +215,7 @@ def pool(provider, lite=False):
     return names
 
 
-def ask(prompt, system="", json_mode=False, lite=False, images=None, budget=None):
+def ask(prompt, system="", json_mode=False, lite=False, images=None, budget=None, temperature=0.7):
     """budget = max seconds (chhote/optional kaam ke liye kam rakho taake pipeline na ruke)."""
     s = settings()
     budget = budget or TOTAL_BUDGET_S
@@ -226,7 +243,7 @@ def ask(prompt, system="", json_mode=False, lite=False, images=None, budget=None
                 try:
                     note(f"{prov} · {model} se jawab ka intezar...")
                     t0 = time.time()
-                    text = PROVIDERS[prov]["call"](model, prompt, system, json_mode, images)
+                    text = PROVIDERS[prov]["call"](model, prompt, system, json_mode, images, temperature)
                     out = parse_json(text) if json_mode else text
                     note(f"{model} ne {time.time() - t0:.0f}s me jawab diya")
                     return out

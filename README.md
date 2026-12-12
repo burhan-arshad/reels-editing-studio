@@ -33,11 +33,31 @@ baaki, phir Groq ke models). Koi model busy ho (429 / 503 / overloaded / timeout
 karke **foran agla model** use hota hai; band model (404) 24 ghante skip. Live status panel me dikhta hai kaunsa model
 chal raha hai. Settings → **Test AI keys** se list aur busy models dekh sakte ho.
 
+## 2b. Free tools / APIs jo integrate hain
+
+| Tool | Kaam | Key? |
+|---|---|---|
+| **Groq Whisper large-v3** (free API) | Video se boli gayi script word-by-word timing ke sath (local Whisper se kahin zyada accurate, CPU pe load nahi) | Groq key (jo LLM ke liye hai wahi) |
+| **Gemini** (free API) | Director, Designer, captions transliteration, cover frame | Gemini key |
+| **Freesound API** (free, CC0 filter) | Professional soft sound effects (whoosh, tick, impact, ding). Key na ho to built-in soft sounds | freesound.org/apiv2/apply se free key (optional) |
+| **Iconify API** (free) | Runtime pe icon: AI video ke words se icon ka naam deta hai, app 200k+ icons me se dhoondti hai (Phosphor, Tabler, Lucide...) | Nahi chahiye |
+| **RNNoise** (local, ffmpeg `arnndn`) | AI voice denoise | Nahi |
+| **Silero VAD** (local) | Asli speech regions, pauses trim | Nahi |
+| **OpenCV** (local) | Face detection (layout) | Nahi |
+
+Settings → **Test integrations** se sab ki health ek click me dikhti hai.
+
+**Pipeline ab video ki awaaz se chalti hai:** pehle boli gayi script extract hoti hai (ASR) → Trim agent bekar hissa kaat'ta hai →
+captions usi ke alfaaz se (har word 1:1 Roman Urdu) → Director us script se decide karta hai kab kaunsa visual →
+Designer runtime pe diagram ka content banata hai (flow, cycle, compare, chart, plot, neural network, formula, definition,
+timeline, stat) → render. Planner ki script sirf recording ke liye hai, edit us pe depend nahi karta.
+
 ## 3. Editing studio kya karta hai (har video pe automatic)
 
 | Cheez | Kab aati hai | Sound |
 |---|---|---|
 | Hook card (words ek ek karke + yellow underline) | Pehle 2.5 sec | whoosh |
+| **Runtime diagrams**: flow, cycle, compare, chart, plot (regression/clusters/boundary/overfit), neural network, formula, definition, timeline, stat | Jab video me wahi concept bola jaye | soft tick |
 | Graphic icons (apni icon library: brain, robot, data, chart, network, idea, code...) | Jab koi cheez naam se li jaye, face ke side pe | pop |
 | **Big word slam** (bara lafz + white flash + camera shake) | Jab tum sab se important term bolo, 2–4 dafa | impact |
 | Bullets (points ek ek karke slide-in) | Jab tum list bata rahe ho | pop har point pe |
@@ -49,7 +69,12 @@ chal raha hai. Settings → **Test AI keys** se list aur busy models dekh sakte 
 | Progress bar, handle, background music (awaaz pe duck) | Poori video | — |
 | CTA card "Day N+1" (pulse) | Aakhri 2.5 sec | riser + ding |
 
-Sab sound effects aur ek soft lo-fi music loop app khud generate karti hai, kuch download nahi karna.
+**Sound effects (sab copyright-free / CC0):** priority = tumhari file (`assets/sfx/whoosh.mp3` ...) > Freesound CC0 (key ho to) >
+**bundled Kenney Interface Sounds (CC0, `assets/sfx_builtin/`)**. Soft aur kam: har 0.35s me ek se zyada nahi. Credits: `assets/sfx_builtin/CREDITS.txt`.
+**Background music (bohat halka, voice ke neeche khud dheema):** tumhare tracks (`assets/music/`) > Freesound CC0 background loop (key ho to) >
+built-in soft ambient pad (app khud generate karti hai, drums nahi). Settings → Background music = off se band.
+**Color grading + enhancement:** chehre ki roshni auto set (underexposed phone video bhi), cinematic look (S-curve + teal/orange), denoise + sharpen,
+Lanczos upscale. Edit section me **before → after** image. Settings → Grade strength (0.5–1.5) se kam/zyada.
 Behtar sound chahiye to `assets/sfx/` me same naam se file rakh do (`whoosh.mp3`, `pop.wav`, `impact.wav`,
 `typing.wav`, `ding.wav`, `riser.wav`) aur `assets/music/` me apne tracks — wo built-in ki jagah use honge.
 
@@ -153,6 +178,9 @@ reels-studio/
   data/                settings, database, har day ka folder (gitignored)
 ```
 
+## 7b. Tests
+`run_tests.bat` — 9 tests (trim, captions, designer validation, zoom, saari graphic types render). Internet ki zaroorat nahi. Logs: `data/studio.log`.
+
 ## 8. Low-end laptop (Intel HD 520) optimizations
 
 - **Intel Quick Sync (GPU encode):** `Video encoder = auto` pe app khud test karti hai ke h264_qsv chalta hai ya nahi.
@@ -176,6 +204,8 @@ reels-studio/
 | Face ke upar graphics | Layout preview dekho; face detect na ho to roshni behtar karo, camera ki taraf dekho |
 | `cv2 has no attribute CascadeClassifier` | `setup.bat` dobara chalao (OpenCV 4.x install hoga). Tab tak bhi edit nahi rukta, AI vision fallback chalta hai |
 | `client has been closed` / sab AI fail | Is version me fix hai. Phir bhi AI fail ho to pipeline rukti nahi: director script se plan banata hai, captions review pe ruk jate hain, titles simple ban jate hain |
+| Captions English me aa rahe hain | Ab ASR ko Urdu prompt milta hai (English prompt Whisper ko English likhne pe majboor karta tha) aur AI ke English translation ko dictionary + strict retry se Roman Urdu me badla jata hai. Review me line-by-line edit bhi hota hai |
+| Icons ek dosre/graphic pe overlap | Collision manager har icon ke liye khali jagah dhoondta hai, nahi mile to icon hata deta hai |
 | Video aadhi kat gayi | Ab pauses audio ki loudness se katte hain, Whisper pe depend nahi. 65% se zyada katna ho to cut skip hota hai |
 | Video dhundli | Phone se original file bhejo (WhatsApp wali compress hoti hai), 1080p 30fps record karo |
 | Series me din kam bane | Ab planner pehle outline banata hai, count check karta hai, kam ho to dobara — exact din bante hain |

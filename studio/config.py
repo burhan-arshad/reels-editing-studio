@@ -10,7 +10,7 @@ DATA.mkdir(exist_ok=True)
 DAYS_DIR.mkdir(exist_ok=True)
 
 DEFAULTS = {
-    "settings_version": 3,
+    "settings_version": 5,
     # --- LLMs ---
     "gemini_api_key": "",
     "gemini_model": "auto",            # auto = API se available flash model khud dhoondo
@@ -21,6 +21,17 @@ DEFAULTS = {
     "llm_order": ["gemini", "groq"],
     "gemini_fast": True,               # thinking band: tez jawab
     "max_retries": 3,
+    # --- Free API integrations ---
+    "asr_provider": "auto",            # auto = Groq Whisper large-v3 (agar Groq key ho) warna local / groq / local
+    "groq_asr_model": "whisper-large-v3",
+    "freesound_api_key": "",           # freesound.org/apiv2/apply — free, CC0 sound effects
+    "use_iconify": True,               # api.iconify.design — key nahi chahiye, 200k+ icons
+    "icon_sets": "ph,tabler,lucide,mdi,carbon",
+    "sfx_volume": 0.55,
+    "music_mode": "auto",              # auto = tumhare tracks > Freesound CC0 > built-in soft ambient / off
+    "voice_enhance": "rnnoise",        # rnnoise (AI denoise) / basic / off
+    "remove_retakes": True,            # galat start / dohraye hue jumle AI se pakad ke kaat do
+    "trim_min_pause": 0.28,            # isse lambi khamoshi kat jati hai
     # --- Speech / captions ---
     "whisper_model": "small",          # small = Urdu ke liye behtar accuracy (base tez lekin galtiyan zyada)
     "whisper_beam": 1,                 # 1 = fastest
@@ -37,14 +48,16 @@ DEFAULTS = {
     "ffmpeg_path": "ffmpeg",
     "ffprobe_path": "ffprobe",
     "cut_pauses": True,
-    "max_pause": 0.45,
+    "max_pause": 0.28,
     "denoise_strength": 12,            # afftdn noise reduction (dB)
     "zoom_punches": True,
     "progress_bar": True,
     "music_dir": str(ROOT / "assets" / "music"),
     "sfx_dir": str(ROOT / "assets" / "sfx"),
-    "music_volume": 0.14,
+    "music_volume": 0.07,
     "grade_look": "cinematic",         # cinematic / warm / moody / clean / none
+    "grade_strength": 1.0,             # 0.5 halka ... 1.5 bohat strong
+    "video_enhance": True,             # denoise + sharpen (phone video ke liye)
     "vignette": True,
     "film_grain": True,
     "focus_dim": True,                 # graphics ke waqt background halka dark (graphics pop karte hain)
@@ -64,7 +77,7 @@ DEFAULTS = {
     "ig_access_token": "",
     "graph_version": "v26.0",
 }
-SECRET_KEYS = {"gemini_api_key", "groq_api_key", "ig_access_token"}
+SECRET_KEYS = {"gemini_api_key", "groq_api_key", "ig_access_token", "freesound_api_key"}
 _lock = threading.Lock()
 
 
@@ -83,12 +96,21 @@ def settings() -> dict:
             data.pop(k, None)
         if isinstance(data.get("llm_order"), list):
             data["llm_order"] = ["groq" if x == "grok" else x for x in data["llm_order"]]
-        if int(data.get("settings_version", 1)) < 3:      # purani defaults ko naye defaults pe lao
+        ver = int(data.get("settings_version", 1))
+        if ver < 3:      # purani defaults ko naye defaults pe lao
             if data.get("whisper_model") == "base":
                 data["whisper_model"] = "small"
             if data.get("grade_look") in ("clean", "teal_orange"):
                 data["grade_look"] = "cinematic"
-            data["settings_version"] = 3
+        if ver < 4:
+            if float(data.get("max_pause", 0.28)) >= 0.4:
+                data["max_pause"] = 0.28
+            data["caption_source"] = "speech"
+        if ver < 5:
+            if float(data.get("music_volume", 0.07)) > 0.08:
+                data["music_volume"] = 0.07          # music bohat halka
+            data.pop("builtin_music", None)
+        data["settings_version"] = 5
         if data.get("gemini_model") == "gemini-flash-latest":
             data.pop("gemini_model")          # 404 wala alias -> auto-detect
         if data.get("gemini_lite_model") == "gemini-flash-lite-latest":

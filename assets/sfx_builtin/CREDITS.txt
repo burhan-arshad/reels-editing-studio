@@ -1,0 +1,3 @@
+Sound effects: Kenney "Interface Sounds" (kenney.nl) — CC0 1.0 Universal (public domain). Commercial use OK, attribution not required.
+Source: https://github.com/Calinou/kenney-interface-sounds
+whoosh=open_004, tick=select_002, pop=pluck_002, ding=confirmation_002, impact=drop_003 (processed: mono 48k, filtered, normalized).

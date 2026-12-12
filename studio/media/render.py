@@ -10,8 +10,14 @@ from ..config import settings
 from . import ff, sounds
 from .visuals import font
 
-SFX_VOL = {"whoosh": 0.35, "pop": 0.4, "ding": 0.35, "typing": 0.28, "impact": 0.55, "riser": 0.3, "click": 0.3}
-GFX_TYPES = {"keyword", "bullets", "diagram", "code", "cta", "screen"}
+SFX_VOL = {"whoosh": 0.30, "tick": 0.20, "impact": 0.38, "ding": 0.26}
+class _NotBig:
+    """Har graphic type (flow, chart, plot, ...) 'gfx' hai, sirf big_word aur icon nahi."""
+    def __contains__(self, t):
+        return t not in ("big_word", "icon")
+
+
+GFX_TYPES = _NotBig()
 
 
 def _cfg():
@@ -48,6 +54,56 @@ def zoom_timeline(D, fps, cut_points, plan, reframe=True):
             out.append((round(i / fps, 3), round((j + 1) / fps - 0.001, 3), z[i]))
         i = j + 1
     return out
+
+
+# ---------------- placement / collision manager ----------------
+def overlay_rect(o, layout, W, H):
+    """Overlay screen pe kahan baithega (x, y, w, h) — render_graphics bhi yahi use karta hai."""
+    zone = layout["gfx"]
+    w, h = float(o.get("w", 960)), float(o.get("h", 600))
+    if o["type"] == "big_word":
+        f = min(1.0, (W - 40) / w)
+        return ((W - w * f) / 2, H * 0.30 - h * f / 2, w * f, h * f)
+    if o["type"] == "screen":
+        return (zone["x"], zone["y"], zone["w"], zone["h"])
+    f = min(1.0, zone["w"] / w, zone["h"] / h)
+    return ((W - w * f) / 2, zone["y"] + (zone["h"] - h * f) / 2, w * f, h * f)
+
+
+def _hit(a, b, pad=0):
+    return not (a[0] + a[2] + pad <= b[0] or b[0] + b[2] + pad <= a[0] or a[1] + a[3] + pad <= b[1] or b[1] + b[3] + pad <= a[1])
+
+
+def assign_icon_slots(plan, layout, W, H, log=print):
+    """Har icon ke liye aisi jagah jahan face, captions ya koi concurrent graphic na ho; nahi mili to icon drop."""
+    size, hd = layout["icon_size"], layout["head"]
+    head = (hd["left"] - 15, hd["top"] - 15, hd["right"] - hd["left"] + 30, hd["bottom"] - hd["top"] + 30)
+    cap = (40, layout["caption_y"] - 105, W - 80, 210)
+    cy = layout["focus"]["y"] - size // 2
+    xs = [max(15, hd["left"] - size - 20), min(W - size - 15, hd["right"] + 20), 15, W - size - 15]
+    cands = [(x, cy + dy) for dy in (0, -260, 260, -520, 520) for x in xs]
+    placed, kept = [], []
+    for ic in plan.get("icons", []):
+        S, E = ic["start"] - 0.15, ic["end"] + 0.15
+        busy = [overlay_rect(o, layout, W, H) for o in plan.get("overlays", []) if o["start"] < E and o["end"] > S]
+        busy += [r for (a, b, r) in placed if a < E and b > S]
+        spot = None
+        for x, y in cands:
+            r = (x, y, size, size)
+            if x < 10 or x + size > W - 10 or y < 130 or y + size > H - 380:
+                continue
+            if _hit(r, head) or _hit(r, cap) or any(_hit(r, b, 12) for b in busy):
+                continue
+            spot = (int(x), int(y))
+            break
+        if spot:
+            ic["slot"] = {"x": spot[0], "y": spot[1]}
+            placed.append((ic["start"] - 0.15, ic["end"] + 0.15, (spot[0], spot[1], size, size)))
+            kept.append(ic)
+        else:
+            log(f"Icon '{ic.get('icon')}' @{ic['start']}s: jagah nahi mili (overlap), hata diya")
+    plan["icons"] = kept
+    return plan
 
 
 # ---------------- 1. base ----------------
@@ -123,7 +179,7 @@ def render_graphics(work: Path, D, plan, layout, screen: Path | None, log=print)
     for k, ic in enumerate(plan.get("icons", [])):
         if not ic.get("seq"):
             continue
-        slot = layout["icon_slots"][k % len(layout["icon_slots"])]
+        slot = ic.get("slot") or layout["icon_slots"][k % len(layout["icon_slots"])]
         S, E = ic["start"], ic["end"]
         dur = round(E - S, 3)
         inputs += ["-framerate", FPS, "-start_number", 0, "-i", ic["seq"]]
@@ -188,26 +244,40 @@ def render_captions(work: Path, D, log=print):
 
 # ---------------- 4. audio ----------------
 def mix_audio(work: Path, D, plan, log=print):
+    """Voice + (tumhara music, agar ho) + soft SFX. SFX kam aur halke: har 0.35s me ek se zyada nahi."""
     s = settings()
-    events = []
+    raw = []
     for o in plan.get("overlays", []):
         if o["type"] == "screen":
-            events.append((o["start"], "whoosh"))
-        events += [(o["start"] + rt, n) for rt, n in o.get("events", [])]
+            raw.append((o["start"], "whoosh"))
+        raw += [(o["start"] + rt, sounds.ALIAS.get(n, n)) for rt, n in o.get("events", [])]
     for ic in plan.get("icons", []):
-        events += [(ic["start"] + rt, n) for rt, n in ic.get("events", [])]
-    events = [(round(max(0.0, t), 3), n) for t, n in events if t < D - 0.1]
-    inputs = ["-i", "cut.mp4", "-stream_loop", -1, "-i", str(sounds.music())]
-    g = ["[0:a]aresample=48000,aformat=channel_layouts=mono,asplit=2[va][vb]",
-         f"[1:a]aresample=48000,aformat=channel_layouts=mono,volume={float(s['music_volume']):.3f}[mus]",
-         "[mus][va]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350[duck]"]
-    mix, idx, by = ["[vb]", "[duck]"], 2, {}
+        raw += [(ic["start"] + rt, "tick") for rt, _n in ic.get("events", [])]
+    events, last = [], -9.0
+    for t, n in sorted((max(0.0, t), n) for t, n in raw if t < D - 0.1):
+        if t - last >= 0.35 or n == "impact":
+            events.append((round(t, 3), n))
+            last = t
+    vol = float(s.get("sfx_volume", 0.55))
+    music = sounds.music()
+    inputs, idx = ["-i", "cut.mp4"], 1
+    g = []
+    if music:
+        inputs += ["-stream_loop", -1, "-i", str(music)]
+        g += ["[0:a]aresample=48000,aformat=channel_layouts=mono,asplit=2[va][vb]",
+              f"[1:a]aresample=48000,aformat=channel_layouts=mono,volume={float(s['music_volume']):.3f}[mus]",
+              "[mus][va]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350[duck]"]
+        mix, idx = ["[vb]", "[duck]"], 2
+    else:
+        g.append("[0:a]aresample=48000,aformat=channel_layouts=mono[vb]")
+        mix = ["[vb]"]
+    by = {}
     for t, n in events:
         by.setdefault(n, []).append(t)
     for n, times in by.items():
         inputs += ["-i", str(sounds.sfx(n))]
-        g.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=mono,volume={SFX_VOL.get(n, 0.35)},"
-                 f"asplit={len(times)}" + "".join(f"[{n}{i}]" for i in range(len(times))))
+        g.append(f"[{idx}:a]aresample=48000,aformat=channel_layouts=mono,volume={SFX_VOL.get(n, 0.3) * vol:.3f},"
+                 f"afade=t=in:d=0.004,asplit={len(times)}" + "".join(f"[{n}{i}]" for i in range(len(times))))
         for i, t in enumerate(times):
             g.append(f"[{n}{i}]adelay=delays={int(t * 1000)}:all=1[{n}d{i}]")
             mix.append(f"[{n}d{i}]")
@@ -216,7 +286,7 @@ def mix_audio(work: Path, D, plan, log=print):
              f"alimiter=limit=0.95,afade=t=out:st={max(0, D - 0.4):.2f}:d=0.4[aout]")
     gf = work / "audio_graph.txt"
     gf.write_text(";".join(g), encoding="utf-8")
-    log(f"Audio: voice + music + {len(events)} sound effects")
+    log(f"Audio: voice{' + music' if music else ''} + {len(events)} soft sound effects")
     ff.run_progress([*inputs, *ff.graph_args(gf), "-map", "[aout]", "-t", D, "-c:a", "aac", "-b:a", "192k",
                      "audio.m4a"], cwd=work, duration=D, log=log, label="audio")
 

@@ -7,7 +7,8 @@ import numpy as np
 from ..config import settings, DATA
 
 SR = 44100
-BUILTIN = DATA / "builtin_audio"
+BUILTIN = DATA / "builtin_audio_v3"
+BUNDLED = Path(__file__).resolve().parent.parent.parent / "assets" / "sfx_builtin"
 NAMES = ["whoosh", "pop", "ding", "typing", "impact", "riser", "click"]
 AUDIO_EXT = (".wav", ".mp3", ".m4a", ".ogg", ".aac", ".flac")
 
@@ -34,93 +35,80 @@ def _lowpass_sweep(x, f0, f1):
     return y
 
 
-def whoosh(d=0.5):
+def whoosh(d=0.45):
     rng = np.random.default_rng(1)
     t = _t(d)
-    env = np.sin(np.pi * np.clip(t / d, 0, 1)) ** 2
-    up = _lowpass_sweep(rng.standard_normal(len(t)), 300, 5000)
-    return up * env
+    env = np.sin(np.pi * np.clip(t / d, 0, 1)) ** 2.5
+    n = _lowpass_sweep(rng.standard_normal(len(t)), 500, 3200)
+    n = n - _lowpass_sweep(n.copy(), 120, 120)          # low rumble hatao
+    return n * env
 
 
-def pop(d=0.12):
+def tick(d=0.07):
     t = _t(d)
-    f = 900 * np.exp(-t * 30) + 180
-    ph = 2 * np.pi * np.cumsum(f) / SR
-    return np.sin(ph) * np.exp(-t * 35)
+    return (np.sin(2 * np.pi * 1700 * t) + 0.35 * np.sin(2 * np.pi * 3400 * t)) * np.exp(-t * 70) * np.minimum(1, t * 900)
 
 
-def ding(d=1.3):
+def impact(d=0.5):
     t = _t(d)
-    return (np.sin(2 * np.pi * 1318.5 * t) + 0.45 * np.sin(2 * np.pi * 2637 * t)
-            + 0.2 * np.sin(2 * np.pi * 3955.5 * t)) * np.exp(-t * 4) * np.minimum(1, t * 400)
-
-
-def click(d=0.03, seed=0):
-    rng = np.random.default_rng(seed)
-    t = _t(d)
-    n = rng.standard_normal(len(t))
-    n = n - np.convolve(n, np.ones(6) / 6, mode="same")  # high-pass
-    return n * np.exp(-t * 180)
-
-
-def typing(d=1.4):
-    out = np.zeros(int(SR * d))
-    rng = random.Random(3)
-    pos = 0.02
-    while pos < d - 0.05:
-        c = click(seed=int(pos * 1000)) * rng.uniform(0.5, 1.0)
-        i = int(pos * SR)
-        out[i:i + len(c)] += c[:len(out) - i]
-        pos += rng.uniform(0.06, 0.13)
-    return out
-
-
-def impact(d=0.9):
+    f = 95 * np.exp(-t * 9) + 48
+    sub = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 7) * np.minimum(1, t * 250)
     rng = np.random.default_rng(5)
+    hit = _lowpass_sweep(rng.standard_normal(len(t)), 1800, 300) * np.exp(-t * 40) * 0.25
+    return sub + hit
+
+
+def ding(d=0.8):
     t = _t(d)
-    f = 120 * np.exp(-t * 6) + 42
-    sub = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 4.5)
-    hit = _lowpass_sweep(rng.standard_normal(len(t)), 3000, 400) * np.exp(-t * 25)
-    return sub + 0.6 * hit
+    return (np.sin(2 * np.pi * 1046.5 * t) + 0.3 * np.sin(2 * np.pi * 2093 * t)) * np.exp(-t * 6.5) * np.minimum(1, t * 600)
 
 
-def riser(d=1.2):
-    rng = np.random.default_rng(7)
-    t = _t(d)
-    env = (t / d) ** 2
-    tone = np.sin(2 * np.pi * np.cumsum(np.linspace(200, 1400, len(t))) / SR)
-    noise = _lowpass_sweep(rng.standard_normal(len(t)), 400, 7000)
-    return (0.5 * tone + noise) * env
+def _fft_reverb(x, seconds=2.0, wet=0.45, seed=3):
+    rng = np.random.default_rng(seed)
+    t = _t(seconds)
+    ir = rng.standard_normal(len(t)) * np.exp(-t * 3.2)
+    ir[: int(0.01 * SR)] = 0
+    n = len(x) + len(ir)
+    size = 1 << (n - 1).bit_length()
+    y = np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(ir, size), size)[: len(x)]
+    y = y / (np.max(np.abs(y)) + 1e-9) * np.max(np.abs(x))
+    return x * (1 - wet) + y * wet
 
 
-def lofi_loop(bars=8, bpm=82):
-    """Soft chords (Am-F-C-G) + kick + hat. Placeholder music: apna track assets/music me dalo."""
-    beat = 60 / bpm
-    bar = beat * 4
-    total = int(SR * bar * bars)
-    out = np.zeros(total)
-    chords = [[220.0, 261.6, 329.6], [174.6, 220.0, 261.6], [130.8, 164.8, 196.0], [196.0, 246.9, 293.7]]
-    tb = _t(bar)
-    for b in range(bars):
-        ch = chords[b % 4]
-        pad = sum(np.sin(2 * np.pi * f * tb) + 0.3 * np.sin(2 * np.pi * 2 * f * tb + 0.5) for f in ch)
-        pad *= np.minimum(1, tb * 3) * np.minimum(1, (bar - tb) * 3) * 0.12
-        i = int(b * bar * SR)
-        out[i:i + len(pad)] += pad[:total - i]
-    k = impact(0.35) * 0.5
-    rng = np.random.default_rng(9)
-    for n in range(bars * 4):
-        i = int(n * beat * SR)
-        if n % 2 == 0:
-            out[i:i + len(k)] += k[:total - i]
-        h = rng.standard_normal(int(0.04 * SR)) * np.exp(-_t(0.04) * 120) * 0.05
-        j = int((n + 0.5) * beat * SR)
-        out[j:j + len(h)] += h[:max(0, total - j)]
-    return out
+def ambient_loop(chord_sec=4.5):
+    """Bahut halka, soft ambient pad (drums nahi): Cmaj7 - Am7 - Fmaj7 - G6, bells ke sath. Seamless loop.
+    Poori tarah generated = copyright-free."""
+    prog = [[48, 55, 59, 64], [45, 52, 57, 60], [41, 48, 52, 57], [43, 50, 55, 59]]
+    total = chord_sec * len(prog)
+    n = int(SR * total)
+    out = np.zeros(n + int(SR * 3))
+    mid = lambda m: 440.0 * 2 ** ((m - 69) / 12)
+    for ci, chord in enumerate(prog):
+        start = int(ci * chord_sec * SR)
+        dur = chord_sec + 2.5
+        t = _t(dur)
+        env = np.minimum(1, t / 1.6) * np.minimum(1, (dur - t) / 2.0)
+        for k, m in enumerate(chord):
+            f = mid(m)
+            tone = sum(np.sin(2 * np.pi * f * (1 + dt) * t + ph) for dt, ph in ((0, 0), (0.0018, 1.1), (-0.0015, 2.3)))
+            tone += 0.25 * np.sin(2 * np.pi * 2 * f * t + 0.7)
+            trem = 1 + 0.08 * np.sin(2 * np.pi * (0.16 + 0.03 * k) * t + k)
+            out[start:start + len(t)] += tone * env * trem * 0.05
+    rng = np.random.default_rng(11)
+    pent = [72, 74, 76, 79, 81, 84]
+    for i in range(int(total / 1.9)):
+        m = pent[rng.integers(len(pent))]
+        t = _t(2.4)
+        bell = (np.sin(2 * np.pi * mid(m) * t) + 0.35 * np.sin(2 * np.pi * mid(m) * 2.76 * t)) * np.exp(-t * 2.6)
+        st = int((0.6 + i * 1.9 + rng.uniform(0, 0.5)) * SR)
+        out[st:st + len(t)] += bell[: len(out) - st] * 0.035 * np.minimum(1, t * 120)
+    out[:int(SR * 3)] += out[n:n + int(SR * 3)]          # tail ko shuru me mila do -> seamless loop
+    x = _lowpass_sweep(out[:n], 3200, 3200)
+    return _fft_reverb(x, 2.2, 0.5)
 
 
-GEN = {"whoosh": whoosh, "pop": pop, "ding": ding, "typing": typing, "impact": impact,
-       "riser": riser, "click": click}
+GEN = {"whoosh": whoosh, "tick": tick, "pop": tick, "impact": impact, "ding": ding}
+ALIAS = {"typing": "tick", "click": "tick", "riser": "whoosh"}
 
 
 def ensure_builtin():
@@ -129,26 +117,42 @@ def ensure_builtin():
         p = BUILTIN / f"{name}.wav"
         if not p.exists():
             _write(p, fn())
-    m = BUILTIN / "lofi_loop.wav"
+    m = BUILTIN / "ambient_loop.wav"
     if not m.exists():
-        _write(m, lofi_loop())
+        _write(m, ambient_loop())
 
 
 def sfx(name: str) -> Path:
-    """User ki file (assets/sfx/<name>.*) ho to wo, warna built-in."""
+    """Priority: tumhari file (assets/sfx/<name>.*) > Freesound CC0 (key ho) > bundled Kenney CC0 > built-in synth."""
+    name = ALIAS.get(name, name)
     folder = Path(settings()["sfx_dir"])
     if folder.exists():
         for f in folder.iterdir():
             if f.stem.lower() == name and f.suffix.lower() in AUDIO_EXT:
                 return f
+    from ..integrations import freesound
+    fs = freesound.get(name)
+    if fs:
+        return fs
+    if (BUNDLED / f"{name}.wav").exists():
+        return BUNDLED / f"{name}.wav"
     ensure_builtin()
     return BUILTIN / f"{name}.wav"
 
 
-def music() -> Path:
-    folder = Path(settings()["music_dir"])
+def music():
+    """Priority: tumhare tracks (assets/music) > Freesound CC0 background loop (key ho) > built-in soft ambient pad.
+    Sab copyright-free. Settings me music_mode=off se band."""
+    s = settings()
+    if s.get("music_mode", "auto") == "off":
+        return None
+    folder = Path(s["music_dir"])
     files = [f for f in folder.glob("*") if f.suffix.lower() in AUDIO_EXT] if folder.exists() else []
     if files:
         return random.choice(files)
+    from ..integrations import freesound
+    fm = freesound.get_music()
+    if fm:
+        return fm
     ensure_builtin()
-    return BUILTIN / "lofi_loop.wav"
+    return BUILTIN / "ambient_loop.wav"

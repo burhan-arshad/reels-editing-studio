@@ -68,6 +68,12 @@ def _draw_sprite(layer, sp, t):
             img = img.crop((0, 0, max(1, int(img.width * f)), img.height))
         else:
             img = img.crop((0, 0, img.width, max(1, int(img.height * f))))
+    elif sp.kind == "growy":              # neeche se upar ugta hai (bar chart)
+        f = ease_back(p) if p < 1 else 1.0
+        f = clamp01(f)
+        hh = max(1, int(img.height * f))
+        img = img.crop((0, img.height - hh, img.width, img.height))
+        y = y + (sp.img.height - hh)
     elif sp.kind == "slam":
         s = 1 + 0.9 * (1 - ease_out(p * 1.2))
         w, h = int(img.width * s), int(img.height * s)
@@ -137,8 +143,9 @@ class Card:
 def build_keyword(o, W=940):
     ft, fs = font("bold", 76), font("regular", 44)
     d = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    lines = wrap(d, o.get("title", ""), ft, W - 120)[:3]
-    subs = wrap(d, o.get("subtitle", ""), fs, W - 120)[:2] if o.get("subtitle") else []
+    rsv = int(o.get("_reserve", 0))
+    lines = wrap(d, o.get("title", ""), ft, W - 120 - rsv)[:3]
+    subs = wrap(d, o.get("subtitle", ""), fs, W - 120 - rsv)[:2] if o.get("subtitle") else []
     h = 70 + len(lines) * 92 + (34 + len(subs) * 56 if subs else 0) + 50
     panel, _, p = _panel(W, h)
     c = Card(panel, p)
@@ -165,7 +172,8 @@ def build_keyword(o, W=940):
 def build_bullets(o, dur, W=940):
     ft, fi = font("bold", 62), font("regular", 46)
     d = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    title = wrap(d, o.get("title", ""), ft, W - 120)[:2]
+    rsv = int(o.get("_reserve", 0))
+    title = wrap(d, o.get("title", ""), ft, W - 120 - rsv)[:2]
     items = [wrap(d, it, fi, W - 190)[:2] for it in (o.get("items") or [])[:4]]
     h = 60 + len(title) * 76 + 24 + sum(len(r) * 58 + 22 for r in items) + 30
     panel, _, p = _panel(W, h)
@@ -187,7 +195,7 @@ def build_bullets(o, dur, W=940):
             c.sprites.append(Sprite(_text_sprite(r, fi, WHITE), p + 120, y + 6, at + 0.05, "slide", 0.25))
             y += 58
         y += 22
-        c.events.append((at, "pop"))
+        c.events.append((at, "tick"))
     return c
 
 
@@ -218,7 +226,7 @@ def build_diagram(o, dur, W=960):
         txt = wrap(bd, it, fb, bw - 40)[0]
         bd.text(((bw - bd.textlength(txt, font=fb)) / 2, 28), txt, font=fb, fill=INK_SOLID)
         c.sprites.append(Sprite(box, p + 120, y, at, "pop", 0.3))
-        c.events.append((at, "pop"))
+        c.events.append((at, "tick"))
         if i < n - 1:
             arrow = Image.new("RGBA", (40, gap - 8), (0, 0, 0, 0))
             ad = ImageDraw.Draw(arrow)
@@ -266,7 +274,7 @@ def build_diagram_h(o, dur, W=980):
             bd.text(((bw - bd.textlength(ln, font=fb)) / 2, ty), ln, font=fb, fill=INK_SOLID)
             ty += size * 1.2
         c.sprites.append(Sprite(box, x, y, at, "pop", 0.3))
-        c.events.append((at, "pop"))
+        c.events.append((at, "tick"))
         if i < n - 1:
             ar = Image.new("RGBA", (arrow_w, 40), (0, 0, 0, 0))
             ad = ImageDraw.Draw(ar)
@@ -296,7 +304,6 @@ def build_code(o, dur, W=960):
     total_chars = sum(len(l) for l in lines) or 1
     type_time = min(max(0.8, dur * 0.6), 3.0)
     at, y = 0.3, p + 110
-    c.events.append((at, "typing"))
     for line in lines:
         spr = Image.new("RGBA", (W - 60, lh), (0, 0, 0, 0))
         sd = ImageDraw.Draw(spr)
@@ -343,24 +350,33 @@ def build_big_word(o):
 
 def build_cta(o, W=900):
     c = build_keyword({"title": o.get("title", ""), "subtitle": o.get("subtitle") or "Follow karo"}, W)
-    c.events = [(-1.0, "riser"), (0.1, "ding")]
+    c.events = [(0.15, "ding")]
     c.pulse = True
+    return c
+
+
+def build_icon(o, size=210):
+    from .visuals import icon_badge
+    img = icon_badge(o.get("icon", ""), o.get("label", ""), size)
+    c = Card(None)
+    c.sprites.append(Sprite(img, 20, 20, 0.0, "pop", 0.35))
+    c.min_size = (size + 40, size + 40)
+    c.events.append((0.0, "tick"))
     return c
 
 
 def render_animated(o: dict, outdir: Path, fps: int, zone=None):
     """PNG frames likho. Return: {"frames", "w", "h", "events"} (events = (rel_time, sfx))."""
+    from . import graphics
     dur = float(o["end"]) - float(o["start"])
     t = o["type"]
-    if t == "bullets":
+    z = zone or (1000, 600)
+    if o.get("icon") and t in ("keyword", "bullets"):
+        o = {**o, "_reserve": 130}               # icon ke liye jagah chhodo, title se na takraye
+    if t in graphics.BUILDERS:
+        card = graphics.BUILDERS[t](o, dur, z)
+    elif t == "bullets":
         card = build_bullets(o, dur)
-    elif t == "diagram":
-        n = len(o.get("items") or []) or 3
-        vertical_h = 50 + 70 + 20 + n * 104 + (n - 1) * 56 + 50 + 80
-        if zone and zone[1] < vertical_h * 0.8 and n <= 4:
-            card = build_diagram_h(o, dur)       # zone chhota: horizontal flow
-        else:
-            card = build_diagram(o, dur)
     elif t == "code":
         card = build_code(o, dur)
     elif t == "big_word":
@@ -371,6 +387,11 @@ def render_animated(o: dict, outdir: Path, fps: int, zone=None):
         card = build_icon(o, int(o.get("size", 210)))
     else:
         card = build_keyword(o)
+    if o.get("icon") and t in ("keyword", "bullets") and card.panel is not None:   # header icon (runtime, Iconify)
+        ic = graphics.get_icon(o["icon"], 96)
+        if ic is not None:
+            w, _h = card.panel.size
+            card.sprites.append(Sprite(ic, w - 30 - 96 - 36, 54, 0.35, "pop", 0.3))
     length = min(dur, dur if card.pulse else card.length())
     n = max(2, int(math.ceil(length * fps)) + 1)
     outdir.mkdir(parents=True, exist_ok=True)
@@ -380,13 +401,3 @@ def render_animated(o: dict, outdir: Path, fps: int, zone=None):
         card.frame(i / fps).save(outdir / f"{i:04d}.png", compress_level=1)
     w, h = card.size()
     return {"frames": n, "w": w, "h": h, "events": [e for e in card.events if e[0] < dur]}
-
-
-def build_icon(o, size=210):
-    from .visuals import icon_badge
-    img = icon_badge(o.get("icon", ""), o.get("label", ""), size)
-    c = Card(None)
-    c.sprites.append(Sprite(img, 20, 20, 0.0, "pop", 0.35))
-    c.min_size = (size + 40, size + 40)
-    c.events.append((0.0, "pop"))
-    return c

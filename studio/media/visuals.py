@@ -209,13 +209,13 @@ def make_thumbnail(frame: Path, text: str, out: Path, W=1080, H=1920):
 # ---------- graphic icons ----------
 def icon_badge(name: str, label: str, size: int):
     """Apna graphic icon (icons.py) white rounded card pe + chhota label."""
-    from .icons import draw_icon
+    from .graphics import get_icon
     im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     d.rounded_rectangle([8, 12, size - 4, size - 2], int(size * .22), fill=(0, 0, 0, 80))
     d.rounded_rectangle([4, 4, size - 8, size - 8], int(size * .22), fill=(255, 255, 255, 250), outline=MARKER, width=7)
     ic_size = int(size * (0.56 if label else 0.7))
-    ic = draw_icon(name, ic_size)
+    ic = get_icon(name, ic_size)
     if ic is not None:
         im.alpha_composite(ic, ((size - 4 - ic_size) // 2, int(size * (0.1 if label else 0.13))))
     if label:

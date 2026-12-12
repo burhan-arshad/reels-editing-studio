@@ -9,17 +9,17 @@ from . import db
 from .config import settings, day_dir
 from .llm import ask
 from .media import ff, speech, grade, visuals, captions, render, anim
-from .agents import director, writers
+from .agents import director, writers, trimmer, captioner
 from .agents import layout as layout_agent
 from .publish import youtube, instagram
 
-STEPS = ["probe", "clean_audio", "transcribe", "cut", "romanize", "layout", "grade", "direct",
+STEPS = ["probe", "clean_audio", "transcribe", "trim", "cut", "romanize", "layout", "grade", "direct",
          "visuals", "captions", "render_base", "render_graphics", "render_captions", "mix_audio", "mux",
          "thumbnail", "copy"]
 STEP_LABELS = {
-    "probe": "Video check", "clean_audio": "Noise removal", "transcribe": "Speech to text",
-    "cut": "Pause cutting", "romanize": "Roman Urdu captions", "layout": "Face + layout",
-    "grade": "Color grading", "direct": "Edit plan", "visuals": "Motion graphics", "captions": "Caption file",
+    "probe": "Video check", "clean_audio": "Voice cleanup", "transcribe": "Extract spoken script",
+    "trim": "Trim agent", "cut": "Apply cuts", "romanize": "Captions (Roman Urdu)", "layout": "Face + layout",
+    "grade": "Color grading", "direct": "Director + diagrams", "visuals": "Motion graphics", "captions": "Caption file",
     "render_base": "Render 1/5 base", "render_graphics": "Render 2/5 graphics",
     "render_captions": "Render 3/5 captions", "mix_audio": "Render 4/5 audio", "mux": "Render 5/5 join",
     "thumbnail": "Cover", "copy": "Titles + captions"}
@@ -50,6 +50,13 @@ def _jr(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _ctx(day):
+    series = db.q1("SELECT title FROM series WHERE id=?", (day["series_id"],)) or {}
+    p = day.get("plan") or {}
+    pts = ", ".join(p.get("key_points", [])[:4])
+    return f"{series.get('title', '')} - Day {day['day_no']}: {day['title']}. {pts}".strip()
+
+
 def _state(day):
     return day.get("edit_state") or {"done": [], "status": "idle", "step": None, "vars": {}}
 
@@ -68,18 +75,26 @@ def _step(name, day, st, work: Path):
     elif name == "clean_audio":
         speech.clean_voice(raw, work / "clean.wav")
     elif name == "transcribe":
-        _log(day["id"], f"Whisper ({s['whisper_model']}) chal raha hai, CPU pe thora time lagega...")
-        _jw(work / "raw_segments.json", speech.transcribe(work / "clean.wav"))
-    elif name == "cut":
+        _log(day["id"], "Video me boli gayi script extract ho rahi hai (ASR)...")
+        hint = _ctx(day)
+        segs = speech.transcribe(work / "clean.wav", hint)
+        _jw(work / "raw_segments.json", segs)
+        nw = sum(len(x["words"]) for x in segs)
+        _log(day["id"], f"{len(segs)} segments, {nw} words mile")
+        if nw == 0:
+            raise RuntimeError("Awaaz me koi lafz nahi mila (audio check karo)")
+    elif name == "trim":
         segs = _jr(work / "raw_segments.json")
         if s["cut_pauses"]:
-            iv = speech.silence_intervals(work / "clean.wav", v["raw_duration"], float(s["max_pause"]))
-            kept = sum(b - a for a, b in iv)
-            if kept < v["raw_duration"] * 0.35:      # itna zyada katna galat lagta hai -> safe side
-                _log(day["id"], f"Silence detection ne {kept:.1f}s hi rakha, cut skip kar raha hoon")
-                iv = [(0.0, v["raw_duration"])]
+            iv, rep = trimmer.plan(work / "clean.wav", v["raw_duration"], segs, work)
+            _log(day["id"], f"Trim: {rep['original']}s -> {rep['kept']}s ({rep['pieces']} pieces, {rep['method']}, "
+                            f"{len(rep['retakes_cut'])} retakes cut)")
         else:
             iv = [(0.0, v["raw_duration"])]
+        v["keep"] = [list(x) for x in iv]
+    elif name == "cut":
+        segs = _jr(work / "raw_segments.json")
+        iv = [tuple(x) for x in v.get("keep") or [(0.0, v["raw_duration"])]]
         speech.cut_video(raw, work / "clean.wav", iv, work / "cut.mp4", work, log=lambda m: _log(day["id"], m))
         _jw(work / "segments.json", speech.shift_segments(segs, iv))
         acc, pts = 0.0, []
@@ -88,41 +103,49 @@ def _step(name, day, st, work: Path):
             pts.append(round(acc, 3))
         v["cut_points"] = pts[:-1]
         v["duration"] = ff.probe(work / "cut.mp4")["duration"]
-        _log(day["id"], f"Pauses cut: {v['raw_duration']:.1f}s -> {v['duration']:.1f}s ({len(iv)} pieces)")
+        _log(day["id"], f"Final length {v['duration']:.1f}s")
     elif name == "romanize":
         segs = _jr(work / "segments.json")
-        ref = (day.get("script") or {}).get("teleprompter", "")
+        words = [w for sg in segs for w in sg["words"]]
         try:
-            lines = writers.romanize(segs, ref, s["caption_source"])
-        except Exception as e:      # AI fail: raw speech text rakho aur tumse review karwao
+            words = captioner.romanize_words(words, _ctx(day))
+        except Exception as e:      # AI fail: raw words rakho aur tumse review karwao
             _log(day["id"], f"Roman Urdu conversion fail ({str(e)[:100]}). Raw text rakha hai, captions manually theek karo")
-            lines = [x["text"] for x in segs]
             v["needs_caption_review"] = True
-        words = speech.roman_words(segs, lines)
         _jw(work / "words.json", words)
         _jw(work / "chunks.json", speech.chunk_words(words, int(s["words_per_caption"])))
+        (work / "spoken_script.txt").write_text(" ".join(w["w"] for w in words), encoding="utf-8")
     elif name == "layout":
         _jw(work / "layout.json", layout_agent.plan_layout(work / "cut.mp4", v["duration"], work,
                                                                             log=lambda m: _log(day["id"], m)))
     elif name == "grade":
         frames = grade.sample_frames(work / "cut.mp4", v["duration"], work / "frames")
-        avg, stats = grade.analyze(frames)
+        lay = _jr(work / "layout.json")
+        avg, stats = grade.analyze(frames, lay.get("face"))
         v["grade_filter"] = grade.build_filter(avg, work)
         v["thumb_candidates"] = [[t, str(p)] for t, p in grade.best_frames(frames, stats)]
-        _log(day["id"], f"Grade: {v['grade_filter'][:90]}...")
+        fl = f", face={avg['face']:.2f}" if avg.get("face") else ""
+        _log(day["id"], f"Grade [{s['grade_look']} x{s['grade_strength']}]: scene luma={avg['mean']:.2f}{fl}, "
+                        f"contrast={avg['std']:.2f}, saturation={avg['sat']:.2f}")
+        try:
+            grade.compare_image(work, v["grade_filter"], v["duration"] * 0.5, work / "grade_compare.jpg")
+        except Exception as e:
+            _log(day["id"], f"before/after image skip: {str(e)[:80]}")
     elif name == "direct":
         chunks = _jr(work / "chunks.json")
-        sections = (day.get("script") or {}).get("sections", [])
         screen_len = ff.probe(day["raw_screen"])["duration"] if day.get("raw_screen") else 0.0
         nxt = db.q1("SELECT title FROM days WHERE series_id=? AND day_no=?", (day["series_id"], day["day_no"] + 1))
         cta = f"Day {day['day_no'] + 1}: {nxt['title']}" if nxt else "Series complete!"
         try:
-            plan = director.direct(chunks, json.dumps(sections, ensure_ascii=False)[:8000],
-                                   v["duration"], screen_len, cta)
+            plan = director.direct(chunks, _ctx(day), v["duration"], screen_len, cta)
         except Exception as e:      # AI na chale to bhi video bane
-            _log(day["id"], f"Director AI fail ({str(e)[:100]}), script se simple plan bana raha hoon")
-            plan = director.fallback_plan(chunks, sections, v["duration"], screen_len, cta)
+            _log(day["id"], f"Director AI fail ({str(e)[:100]}), boli gayi baat se simple plan bana raha hoon")
+            plan = director.fallback_plan(chunks, v["duration"], screen_len, cta)
         _jw(work / "plan.json", plan)
+        kinds = {}
+        for o in plan["overlays"]:
+            kinds[o["type"]] = kinds.get(o["type"], 0) + 1
+        _log(day["id"], "Graphics: " + ", ".join(f"{k}×{n}" for k, n in kinds.items()))
     elif name == "visuals":
         plan = _jr(work / "plan.json")
         lay = _jr(work / "layout.json")
@@ -136,6 +159,7 @@ def _step(name, day, st, work: Path):
             ic["size"] = lay["icon_size"]
             r = anim.render_animated(ic, work / "cards" / f"ic_{i:02d}", int(s["fps"]))
             ic.update(seq=f"cards/ic_{i:02d}/%04d.png", events=r["events"], w=r["w"], h=r["h"])
+        render.assign_icon_slots(plan, lay, int(s["width"]), int(s["height"]), log=lambda m: _log(day["id"], m))
         _jw(work / "plan.json", plan)
         _log(day["id"], f"{len(plan['overlays'])} animated graphics + {len(plan.get('icons', []))} icons ready")
     elif name == "captions":

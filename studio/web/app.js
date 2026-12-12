@@ -148,6 +148,22 @@ function renderDay() {
     ${d.error ? `<p class="err">${esc(d.error)}</p>` : ""}
     ${d.log?.length ? `<pre class="log">${esc(d.log.join("\n"))}</pre>` : ""}</div>`;
 
+  if (d.spoken || d.trim) {
+    const t = d.trim, kinds = {};
+    (d.plan_out?.overlays || []).forEach((o) => (kinds[o.type] = (kinds[o.type] || 0) + 1));
+    html += `<div class="block"><h4>Video se extract hui script + edit decisions</h4>
+      ${t ? `<p class="muted">Trim agent: ${t.original}s → <b>${t.kept}s</b> (${t.removed}s kata, ${t.pieces} pieces, ${esc(t.method)})${t.retakes_cut?.length ? `, ${t.retakes_cut.length} retake/false-start hata`: ""}</p>
+        ${(t.retakes_cut || []).map((r) => `<p class="muted">✂ ${r.start.toFixed(1)}–${r.end.toFixed(1)}s: ${esc(r.reason)}</p>`).join("")}` : ""}
+      ${d.spoken ? `<p class="muted">Jo bola gaya (captions yahi hain):</p><p style="white-space:pre-wrap">${esc(d.spoken)}</p>` : ""}
+      ${Object.keys(kinds).length ? `<p class="muted">Graphics (is script se runtime pe bane): ${Object.entries(kinds).map(([k, n]) => `${esc(k)}×${n}`).join(", ")}</p>` : ""}</div>`;
+  }
+
+  if (d.has_grade) {
+    html += `<div class="block"><h4>Color grading &amp; enhancement (before → after)</h4>
+      <img alt="Before and after color grade" style="max-width:560px;width:100%;border-radius:12px" src="/media/${d.id}/grade_compare.jpg?v=${encodeURIComponent(d.updated || "")}">
+      <p class="muted">Chehre ki roshni auto set hoti hai, phir look + denoise + sharpen. Settings → Editing me Color look aur Grade strength badal ke “Redo from: Color grading” karo.</p></div>`;
+  }
+
   if (d.has_layout || d.has_captions) {
     const bust0 = encodeURIComponent(d.updated || "");
     html += `<div class="block"><h4>Layout &amp; captions</h4><div class="layout">
@@ -264,13 +280,17 @@ document.addEventListener("keydown", (e) => {
 // ---------- settings ----------
 const FIELDS = [
   ["AI models", [["gemini_api_key", "Gemini API key"], ["gemini_model", "Gemini model (main) — auto"], ["gemini_lite_model", "Gemini model (lite) — auto"],
-    ["groq_api_key", "Groq API key (gsk_..., fallback)"], ["groq_model", "Groq model (auto ya naam)"], ["llm_order", "Provider order (comma)"],
+    ["groq_api_key", "Groq API key (gsk_..., LLM + ASR)"], ["groq_model", "Groq model (auto ya naam)"], ["llm_order", "Provider order (comma)"],
     ["gemini_fast", "Fast mode (thinking off)", ["true", "false"]], ["max_retries", "Retries per step"]]],
+  ["Free API integrations", [["asr_provider", "Speech-to-text", ["auto", "groq", "local"]], ["groq_asr_model", "Groq ASR model"],
+    ["freesound_api_key", "Freesound API key (SFX, optional)"], ["use_iconify", "Iconify icons (runtime)", ["true", "false"]],
+    ["icon_sets", "Icon sets (comma)"], ["sfx_volume", "SFX volume (0-1)"], ["music_mode", "Background music", ["auto", "off"]], ["music_volume", "Music volume (0-1, bohat halka rakho)"]]],
+  ["Voice + trimming", [["voice_enhance", "Voice enhance", ["rnnoise", "basic", "off"]], ["cut_pauses", "Trim silences", ["true", "false"]],
+    ["trim_min_pause", "Cut pauses longer than (sec)"], ["remove_retakes", "AI removes retakes / false starts", ["true", "false"]]]],
   ["Captions", [["whisper_model", "Whisper model", ["tiny", "base", "small", "medium"]], ["whisper_beam", "Whisper beam (1 = fastest)"], ["whisper_language", "Speech language code"],
     ["caption_source", "Caption source", ["speech", "script"]], ["caption_review", "Pause for caption review", ["false", "true"]], ["caption_font", "Caption font name"], ["caption_size", "Caption size"], ["caption_highlight", "Highlight color"], ["words_per_caption", "Words per caption"], ["caption_margin_v", "Caption height from bottom"]]],
-  ["Editing", [["ffmpeg_path", "FFmpeg path"], ["ffprobe_path", "FFprobe path"], ["cut_pauses", "Cut pauses", ["true", "false"]], ["max_pause", "Max pause (sec)"],
-    ["denoise_strength", "Noise reduction strength"], ["grade_look", "Color look", ["cinematic", "warm", "moody", "clean", "none"]],
-    ["vignette", "Vignette", ["true", "false"]], ["film_grain", "Film grain", ["true", "false"]], ["focus_dim", "Dim background behind graphics", ["true", "false"]],
+  ["Editing", [["ffmpeg_path", "FFmpeg path"], ["ffprobe_path", "FFprobe path"], ["denoise_strength", "Noise reduction strength"], ["grade_look", "Color look", ["cinematic", "warm", "moody", "clean", "none"]],
+    ["grade_strength", "Grade strength (0.5-1.5)"], ["video_enhance", "Denoise + sharpen", ["true", "false"]], ["vignette", "Vignette", ["true", "false"]], ["film_grain", "Film grain", ["true", "false"]], ["focus_dim", "Dim background behind graphics", ["true", "false"]],
     ["jumpcut_reframe", "Reframe on every cut", ["true", "false"]], ["zoom_punches", "Emphasis zooms", ["true", "false"]],
     ["progress_bar", "Progress bar", ["true", "false"]], ["music_dir", "Music folder"], ["sfx_dir", "SFX folder"], ["music_volume", "Music volume (0-1)"],
     ["brand_handle", "Handle on video"], ["x264_preset", "Render speed", ["ultrafast", "veryfast", "faster", "medium"]], ["crf", "Quality CRF (lower = better)"],
@@ -301,6 +321,11 @@ $("#llmTest").onclick = () => busy($("#llmTest"), async () => {
   const r = await api("/api/llm/test"), msg = [];
   for (const [k, v] of Object.entries(r)) msg.push(v.ok ? `${k} OK — models: ${v.models.slice(0, 3).join(", ")}${v.cooling.length ? ` (busy: ${v.cooling.join(", ")})` : ""}` : `${k} error: ${v.error}`);
   toast(msg.join(" · ") || "Koi key nahi dali", !msg.length || msg.some((m) => m.includes("error")));
+});
+$("#intTest").onclick = () => busy($("#intTest"), async () => {
+  const r = await api("/api/integrations/test");
+  $("#health").innerHTML = Object.entries(r).map(([k, v]) => `<span class="chip ${v.ok ? "ok" : "bad"}" title="${esc(v.detail)}">${esc(k)}: ${v.ok ? "OK" : "check"}</span>`).join("") +
+    `<pre class="log" style="width:100%">${esc(Object.entries(r).map(([k, v]) => `${v.ok ? "✔" : "✖"} ${k}: ${v.detail}`).join("\n"))}</pre>`;
 });
 $("#igCheck").onclick = () => busy($("#igCheck"), async () => { const r = await api("/api/instagram/check"); toast("Instagram OK: @" + r.username); });
 

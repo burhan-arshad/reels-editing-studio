@@ -10,3 +10,4 @@ google-api-python-client>=2.130
 google-auth-oauthlib>=1.2
 google-auth-httplib2>=0.2
 opencv-python-headless>=4.9,<5   # 5.x me CascadeClassifier nahi hai
+pymupdf>=1.24                      # Iconify SVG icons ko PNG banane ke liye
